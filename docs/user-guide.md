@@ -23,13 +23,13 @@ The G-code updates by itself whenever you change something, so there is no Gener
 
 ## The window
 
-- **Tabs** along the top: **Step Milling**, **Nest**, **Simulator** and **Tools & Settings**. There is also a **❓ Help** button, which opens this guide (F1 does the same).
+- **Tabs** along the top: **Step Milling**, **Manual**, **Nest**, **Simulator** and **Tools & Settings**. There is also a **❓ Help** button, which opens this guide (F1 does the same).
 - **File bar** under the tabs:
   - **Job file:** with **Load** and **Save**.
   - **G-code file:** with **💾 Save G-code**.
   - The G-code line count and the **Estimated run time**.
   - Errors that stop the program being generated, and status messages.
-- **G-code panel** on the right: the step milling program.
+- **G-code panel** on the right: the step milling program (not on the Manual tab, which is its own editor).
   - **📋 Copy** puts the whole program on the clipboard.
   - Click a line, or move through the lines with the arrow keys, to highlight its move in the 3D view.
 - **3D view:** see the next section.
@@ -62,6 +62,7 @@ The checkboxes above the view switch each kind on or off. **Esc** clears the sel
   - the path of the STEP file.
 
   **Load** opens the job and re-imports the STEP model from that path. Keep the STEP file where it was, or re-import it. Thread groups in jobs saved with the old Thread Milling tab become thread milling items in the operations list, with their typed locations.
+- **Command line:** `stepcam part.stepcam.json` opens a job, and `stepcam -model part.step` (or `--model`, `-model=part.step`, or just `stepcam part.step`) imports a STEP model at start-up, as **Import STEP** does. Both can be given: the job is opened, then the model is loaded into it (a different model from the job's clears its operations).
 - **G-code file:** the step milling program. Saving is refused while the program has errors.
 - **Settings file:** **💾 Save settings… / 📂 Load settings…** on the Tools & Settings tab store only the machining settings and tool tables. Use this to share one tool table between jobs.
 
@@ -104,6 +105,8 @@ The placement is saved in the job, and the operations follow the model:
 
 Set the raw material with the **Stock X / Y / Z** inputs. It is drawn as an orange wire box.
 
+**⟲ [90°] ⟳** at the end of the Stock row turns the stock left (anticlockwise, seen from above) or right by the angle in the middle (90° by default). A box stock turns about the part's centre in 90° steps, so its X and Y sizes swap. A STEP model stock turns about its own centre by any angle.
+
 - **Offset** ticked (the default): the values are added to the part's bounding box. X and Y are split over both sides and Z goes on top. All zeros means the stock is exactly the part's box.
 - **Offset** unticked: the values are the absolute stock size, centred on the part in XY.
 - **Part in stock:** where the part sits in the stock's height.
@@ -138,8 +141,11 @@ The stock model's path is saved with the job and loaded again when the job is op
 
 The **G-code origin** row sets program zero, the point that is X0 Y0 Z0 in the step milling G-code. Every X, Y and Z in the program is written relative to it. The offset is applied to the numbers directly: no G10, G53 or work-offset codes are used, so set your machine's work zero on the same point of the stock.
 
-- **XY:** **Model 0** (the model's own zero, the default) or a point of the stock seen from above: **Stock centre**, **Stock bottom left**, **Stock bottom right**, **Stock top left** or **Stock top right**. Bottom is −Y and left is −X.
-- **Z:** **Model 0** (the default), **Stock top** or **Stock base**.
+- **XY:** **Model 0** (the model's own zero) or a point of the stock seen from above: **Stock centre**, **Stock bottom left** (the default), **Stock bottom right**, **Stock top left** or **Stock top right**. Bottom is −Y and left is −X.
+- **Z:** **Model 0**, **Stock top** (the default) or **Stock base**.
+
+  New jobs take these modes from the **G-code origin (new jobs)** setting on the Tools & Settings tab. A job you open keeps its own.
+- **⟲ [90°] ⟳** turns the part left (anticlockwise, seen from above) or right about the G-code origin, by the angle in the middle (90° by default). Its operations, tabs and a STEP model stock turn with it, and the stock box is worked out again round it.
 - **X / Y / Z:** where the origin is, in model coordinates. The stock presets follow the stock when it changes. Typing a value makes that axis **Custom**.
 
 You can also set it from the model by right-clicking:
@@ -184,13 +190,14 @@ Every operation has a **Tool** (from the tool table), **Feed** (mm/min) and **Sp
 - **Stepover:** % of the cutter Ø between passes.
 - **Stock to leave:** left on all walls and floors for finishing operations. The default is 0.
 - **Clear voids** (default on): pockets, steps and counterbores are always cleared. When unticked, holes that go right through the part are only profiled round their wall, so the core can drop out.
-- **Overcut Z:** carries the last layer this far below Bottom Z, for example to cut the part free.
+- **Overcut Z:** a Z offset for the last layer from Bottom Z. The default, **-0.5**, cuts 0.5 mm below the part bottom so the outside profile goes cleanly through the stock (hold the part with mill tabs). Set it to 0 to stop at Bottom Z.
 - **Strategy:** **Standard** (concentric offset passes) or **Adaptive clearing** (trochoidal loops). Choosing adaptive sets the stepover (its advance per loop) to 20 % if it was still at the standard 40 %. Switching back restores 40 %.
   - With adaptive clearing, the band round the outside profile is widened by the loops' diameter (0.8 × tool Ø), so the outside profile is cut with trochoidal loops too instead of a full-width slot. Facing covers the same wider band and finishes with a lap round its edge.
   - **Narrow bands**, such as the one round the outside profile (an area with one island whose loops would be no wider than 1.6 × the standard 0.4 × tool Ø): one pass per layer down the middle of the band, each loop as wide as the band there. This replaces a ring of loops along each side. The advance is scaled so the cut on the longer outer side stays at the stepover.
   - **Wider areas:** rings of loops spaced 1.4 × tool Ø apart from the walls, because one loop as wide as the area would mostly cut air.
   - **Leftovers:** whatever the loops leave (along the middle of wide areas, square corners a band's loop can't reach) is cleared first with standard passes at 40 % stepover.
 - **Mixed** strategy: only the very outermost loop, round the band's outer edge against the uncut stock, is cut with adaptive clearing's trochoidal loops. Everything else is cut with standard offset passes at the stepover (default 40 %), first, inside out: the rest of the band round the outline, and the pockets, steps and cleared through holes inside the part. The outer loop's trochoids advance at half the stepover (20 %). The band is widened for the loops as with adaptive clearing. This avoids slotting the outer edge full width at a fraction of adaptive clearing's time.
+- **Warning:** a Rough with **Inside only** off, in a job with no enabled mill tabs, shows "⚠ no mill tabs". Roughing round the outside down to the part's base cuts it free of the stock. Add mill tabs, or tick Inside only.
 - **Inside only** (default off): no band round the outside profile, so the part's outside walls are not cut. Use it when the stock is already the part's size, or when the outside is cut by another operation. Everything inside the part's outline seen from above is still roughed: the stock above the part (faced over the outline only), pockets and holes, and fillets and chamfers on the outside edges. Along a fillet or chamfer the cutter runs up to one tool radius past the outline, so a band narrower than the tool is still cleared to the edge. Next to a vertical outside wall nothing is cut. Strips inside the outline narrower than 0.2 mm are left.
 - **Finish each layer** (default on): after clearing each layer, a climb-milled pass round the part's walls at tool radius + stock to leave. This cleans up the scallops that adaptive clearing leaves. The outer limit of the band is not a wall and is left out. Untick it to clear only.
 - **Entry:** **Helix**, **Zigzag** or **Plunge**. **Ramp angle** is the helix or zigzag angle.
@@ -213,8 +220,8 @@ Slopes and curves are finished in Z steps, so they are left with cusps up to the
 Right-click a flat surface that faces up and choose **Face**. Facing mills everything above that surface flat, down to it, in **Depth per pass** steps. It only cuts inside the part's outside outline offset outwards by half the tool diameter, and not out to the whole stock.
 
 - **Pattern:** how the area is covered:
-  - **Unidirectional** (default): rows all cut in +X (climb), stepping towards −Y, lifting and coming back between rows.
-  - **Zigzag:** rows alternately +X and −X, stepping over at depth without lifting. Quicker, but every other row is conventional milling.
+  - **Unidirectional:** rows all cut in +X (climb), stepping towards −Y, lifting and coming back between rows.
+  - **Zigzag** (default): rows alternately +X and −X, stepping over at depth without lifting. Quicker, but every other row is conventional milling.
   - **Spiral:** loops following the area's edge, from the outside in, stepping in at depth (climb). Anything the loops leave along the middle of narrow parts is cleared at the end with loops of its own.
   - **Square spiral:** rectangles shrinking from the area's bounding box, outside in (climb), ending with a line down the middle. Where the area isn't rectangular, the rectangles are cut only where they fall inside it.
 - **Extra past outline:** goes this much further out (default 0).
@@ -251,7 +258,7 @@ The default depths come from the model:
 - an edge on a floor cuts from the top of its walls down to it;
 - a loose wire cuts 1 mm deep.
 
-Change **Start Z** / **Bottom Z** if you need different depths.
+Change **Start Z** / **Bottom Z** if you need different depths. **Overcut Z** (default **-0.5**) takes the last pass that far below Bottom Z, so a profile round the part bottom cuts right through; set it to 0 to stop at Bottom Z.
 
 ### Engrave text
 
@@ -318,6 +325,8 @@ Right-click an edge and choose **Add mill tab**. This adds a rectangular tab sta
 - **Across the edge:** the depth.
 - **Z height:** how far the tab stands up from the edge.
 
+New tabs are 1 mm high and 1.5 mm wide (along the edge), set by **Mill tab height / width (new tabs)** on the Tools & Settings tab.
+
 Every cut lifts over the tab, allowing for the cutter radius, so the part stays attached to the stock. Tabs are drawn as green boxes.
 
 ### Omit area
@@ -329,6 +338,58 @@ Right-click any face of a pocket, hole or step (its floor, a wall, or a hole's w
 - **In the 3D view** the omitted faces are tinted red-brown.
 - **How ops treat it:** roughing and finishing see solid material up to the fill's top; a pocket inside the area is skipped, and an area inside a pocket becomes an island; threaded holes inside it are left out. Any other cut that would reach into the area goes up over it at its top.
 - A face with no higher flat surface round it, such as the part's top, cannot be omitted.
+
+## Manual tab
+
+The Manual tab is a G-code editor for writing and changing programs by hand. Each program is an operation of its own (**Manual: name**) in the Step Milling operations list, and goes into the program as it is written, at its place in the list. No STEP model is needed.
+
+- **➕ New** starts a program with the units, a tool change, the spindle start and a move to Z10, as a new operation. **📂 Open G-code…** reads a program from a file into a new manual program, and **💾 Save as…** writes the current one to a file. The list next to the heading picks which program to edit (with the operations that run it), and **Name** renames it (when you leave the field).
+- **➕ Manual** in the Step Milling operations list adds a Manual operation. If the job has no programs yet, it starts a new one and opens it here. Otherwise it stays on the Step Milling tab: **Program** in the operation's details picks one of the job's programs, or **➕ New program…** starts one and opens it here.
+- **Shared programs:** operations with the same program run the same code. Editing or renaming the program changes it for all of them (each still starts where the operation before it leaves the tool). A program no operation runs any more is dropped.
+- **Coordinates:** the code is in program coordinates, as it is sent to the machine (relative to the G-code origin). It is not moved when the part or the origin moves, and it is sent once, not once per nested copy.
+- **Where it starts:** a program starts where the operation before it in the Step Milling list leaves the tool. If nothing comes before it, it starts above program X0 Y0, at the clearance height over the stock top (over Z0 with no model), and the program moves there before it runs. **Starts at** above the editor shows the point, and the backplot marks it **start**.
+- **Incremental moves:** G91 moves (and G90 back to absolute) are followed from the start point, in the editor, the backplot, the simulator and the program. A program left in G91 (or with another arc plane) is followed by `G90 G17`, so the operations after it are absolute.
+- **Arc planes:** G17 arcs use I and J, G18 (XZ) arcs I and K, and G19 (YZ) arcs J and K.
+- **Removing a program:** 🗑 on its operation on the Step Milling tab. **✏ Edit on the Manual tab** there opens it here.
+
+### The editor
+
+- **Colours:** G0 is yellow, G1 / G2 / G3 green, other G codes blue, M codes purple, tool numbers orange, F and S teal and comments grey. Words that aren't G-code are red.
+- **Line numbers** down the left are the program's own (with transforms worked out).
+- **Red squiggles** underline every problem; hover over one to read it. They are shown only in the editor (not in the operations list), except that errors stop the program from being made and are listed with the operation.
+  - Errors: words that aren't a letter and a number (put a space between words: `G1X5` is an error), unknown codes, a value given twice, an unclosed comment, an arc without its centre (R arcs aren't supported) or whose end isn't on its circle, a cut with no feed rate, and M6 without a T.
+  - Warnings: a cut (G1 / G2 / G3) with the spindle off, a rapid through the stock, a spindle start with no speed, a cut with no tool loaded, a tool not in the tool tables, and codes the backplot doesn't draw (G20 inches, G53 machine coordinates, cutter compensation). The spindle is off at the start of a manual program: start it with `S… M3`.
+- **Hover** over a T word for everything the tool tables say about the tool, or over a G or M code for what it does.
+- **Fixing an arc's centre:** when an arc's end isn't on its circle, or it has no centre, the hover text offers a fix: right-click the line and choose **🔧 Fix the arc centre**. The centre (I J, I K or J K) is put square to the move before the arc, at the distance that makes the arc reach its end, so the arc carries on tangent to that move. G2 changes to G3 (or back) if the arc has to turn the other way to stay tangent. With no move before it in the arc's plane, the centre given is scaled along its own direction. With several broken arcs picked, they are all fixed.
+- **Tool changes** (`T… M6`) are commented from the tool tables when you leave the line, for example `T4 M6 (endmill D3.175 flute 17)`. A comment of your own is kept. A tool description left from an older tool number is updated.
+- **Tool numbers:** after typing T, a list of the tools in the tables comes up. **Tab** or a click puts the tool in (with M6 if the line has none), **↑ / ↓** choose and **Esc** closes it.
+
+### Folding by tool
+
+**Fold tools** above the editor has a button for each tool the program changes to. Click one to fold away all the code run with that tool, leaving its tool change line and a "⋯ n lines run with T… folded" line. The ▾ / ▸ mark next to a tool change line does the same. Click a folded line to unfold it.
+
+### Mirror, rotate and copy down
+
+Pick some lines (select them, or put the cursor on one), then right-click for Mirror and Rotate, or click **⇊ Copy down to…** above the editor:
+
+- **⇋ Mirror…:** mirrors the moves in a line, given by a point on it (**Centre X / Y**) and its **Angle** from +X (90 = a vertical line: left and right swap). Arcs change direction (G2 ↔ G3).
+- **⟲ Rotate…:** turns the moves by **Angle** (anticlockwise; negative turns clockwise) about **Centre X / Y**.
+- **⇊ Copy down to…:** repeats the moves lower and lower down to **Final Z**. **Z layer height** is the most each copy goes down: the depth from the moves' lowest cut to Final Z is split into the fewest equal steps no bigger than it. For example, moves cutting at Z-1, copied to Z-5 with layers of at most 1.5, give 3 more copies, 1.3333 apart. Only heights at or below the moves' highest cut go down, so moves up to a clearance height stay where they are. Each copy starts with a `(layer k/n: Z…)` comment.
+
+The centre starts at the middle of the picked moves. For Mirror and Rotate, **Keep the original moves too** leaves the original moves in front of the new ones. Mirror and Rotate turn incremental (G91) moves too, but only work with XY (G17) arcs. Copy down needs absolute (G90) moves.
+
+The result is folded into one line that says what it does, for example "⇊ Copy down to Z-5: 3 more layers 1.3333 apart · 4 → 19 lines". Hover over it to change the values (the code is made again as you type), to **Make plain code** (replace it with the code it makes, which can no longer be changed this way) or to **Undo** it (back to the original moves). ▸ unfolds it to show the original moves, which can be edited, right-clicked and transformed again. The backplot shows the code they make.
+
+### Backplot
+
+The 3D view on the right draws the program from its start point, with the same controls as the other 3D views:
+
+- **Green:** cutting moves (G1 / G2 / G3) with the spindle on.
+- **Yellow:** rapids (G0).
+- **Red:** rapids through the stock, and cutting moves with the spindle off.
+- **Cyan:** the moves of the lines picked in the editor (every copy of a line in a transform).
+
+The stock box, the model's edges (faint) and the G-code origin are drawn too, in program coordinates. Without a model, the stock is taken as everything below Z0. A rapid straight up is a retract, never through the stock. Click a move to put the editor's cursor on its line.
 
 ## Nest tab
 
@@ -444,7 +505,7 @@ job.open()                               # look at it in stepCAM
 
 ### The job
 
-`Job(part, stock=(x, y, z), stock_offset=True, rapid_above=10, origin_xy="model", origin_z="model", settings_file=None, settings=None)`
+`Job(part, stock=(x, y, z), stock_offset=True, rapid_above=10, origin_xy=None, origin_z=None, settings_file=None, settings=None)`
 
 - **part:** a CadQuery Workplane or Shape, in machine coordinates. Move and rotate it in CadQuery to place it on the machine.
 - **stock:** with `stock_offset=True`, the values are added to the part's bounding box. With `False`, they are the absolute stock size. This is the same as the Stock inputs on the Step Milling tab.
@@ -453,6 +514,7 @@ job.open()                               # look at it in stepCAM
 - **origin_xy / origin_z:** the G-code origin.
   - `origin_xy`: `"model"`, `"center"`, `"bottom_left"`, `"bottom_right"`, `"top_left"`, `"top_right"`, or an `(x, y)` pair.
   - `origin_z`: `"model"`, `"stock_top"`, `"stock_base"`, or a Z value.
+  - Left out, they come from the settings: `"bottom_left"` and `"stock_top"` unless the settings file says otherwise.
 
   `result.origin` gives where it ended up, in model coordinates.
 - **settings_file:** a settings file saved from Tools & Settings, holding your tool table.
@@ -463,6 +525,7 @@ job.open()                               # look at it in stepCAM
 Each method takes a selection: a selector string applied to the part (such as `">Z"`), a Workplane, a Shape, or a list of them. They are added to the job in the order you call them.
 
 - `job.rough(**params)`
+- `job.manual(code, name="Manual program")`: a hand-written program, as on the Manual tab, in program coordinates. Its errors stop `generate()`; its warnings are in `result.warnings`.
 - `job.finish(**params)`: wall finishing after roughing. `result.warnings` says if no `rough()` comes before it.
 - `job.face(faces=">Z", **params)`: one Face per flat, up-facing face.
 - `job.pocket(faces_or_edges, **params)`:
@@ -480,11 +543,11 @@ Every method also takes `enabled=False`, which adds the operation switched off.
 **Parameters** use the field names shown in the app. These are accepted:
 
 - **All operations:** `tool` (a tool number), `feed`, `speed`, `start_z`, `depth_per_pass`, `stepover` (%), `ramp_angle`, `strategy` (`"standard"` / `"adaptive"`), `entry` (`"helix"` / `"zigzag"` / `"plunge"`).
-- **Rough:** `layer_height`, `stock_to_leave`, `bottom_z`, `overcut_z`, `clear_voids`.
+- **Rough:** `layer_height`, `stock_to_leave`, `bottom_z`, `overcut` (Z offset below `bottom_z`, default -0.5), `clear_voids`.
 - **Finish:** `z_step` (default 0.1), `stock_to_leave`, `bottom_z`.
 - **Face:** `extra` (past the outline).
 - **Pocket:** `finish` (the finish pass amount), `keep_islands`, `floor_z` (pockets made from edges).
-- **Profile:** `side` (`"outside"` / `"inside"` / `"center"`), `bottom_z`.
+- **Profile:** `side` (`"outside"` / `"inside"` / `"center"`), `bottom_z`, `overcut` (Z offset below `bottom_z`, default -0.5).
 - **Engrave:** `height`, `depth`, `font` (`"Sans"`, `"Mono"` or a font file), `align`, `valign`, `angle`, and `dx` / `dy` from the face centre instead of `at`.
 - **Thread:** `thread` (`"M3"`), `length`, `start_z`, `descent_angle`. Here `tool` is the boring end mill.
 - **Tabs:** `width` (along the edge), `depth` (across it), `height`.
@@ -533,10 +596,13 @@ The module runs `stepcam batch spec.json`, which reads a JSON description of the
 - **Rapid rate G0 (run-time estimate):** default 3000 mm/min.
 - **Coolant (M8):** coolant on during cutting.
 - **Tool length comp (G43 Hn):** adds `G43 Hn` after each tool change.
-- **Face pattern:** the facing pattern new Face ops start with, and new Rough ops' stock facing (Unidirectional by default).
+- **Face pattern:** the facing pattern new Face ops start with, and new Rough ops' stock facing (Zigzag by default).
 - **Rough strategy:** the strategy new Rough ops start with (Standard by default), with its default stepover: 20 % for adaptive clearing, else 40 %.
+- **G-code origin (new jobs):** the XY and Z origin modes a new job starts with (Stock bottom left and Stock top by default).
+- **Mill tab height / width (new tabs):** 1 mm and 1.5 mm by default.
+- **Overcut Z (new rough / profile):** -0.5 mm by default (0.5 mm below the bottom).
 
-Both apply to ops added afterwards. Existing ops keep their own choice. In batch and Python they are the `face_pattern` and `rough_strategy` settings.
+These apply to ops, tabs and jobs made afterwards. Existing ones keep their own values. In batch and Python they are the `face_pattern`, `rough_strategy`, `origin_xy`, `origin_z`, `tab_height` and `tab_width` settings. Batch and Python use the origin settings when no origin is given.
 
 ### Tool tables
 
@@ -546,7 +612,7 @@ Tool numbers must be unique across all three tables. Groups and operations follo
 - **Thread mills (single profile):** one for each thread size, with tool number, Ø (it must be smaller than the hole) and **Reach**. The defaults are T11 to T16 for M2 to M6.
 - **Engraving bits (tapered):** tool number, **Included angle** (the full angle of the cone), **Tip flat Ø** and **Max depth**. **➕ Add engraving bit** adds one. The defaults are T21 to T23: 30°, 60° and 90°, with 0.1, 0.2 and 0.3 mm tips.
 
-**Reset all settings to defaults** puts everything back.
+**⭐ Save as app defaults** saves the settings and tool tables to `~/.config/stepcam/settings.json` (`%APPDATA%\stepcam\settings.json` on Windows). The app starts with them, so your tool table and the defaults above are in place for every new job. A job you open still brings its own settings. **Reset all settings to defaults** puts everything back to the built-in values. Save as app defaults again afterwards to make that stick.
 
 ## The G-code
 

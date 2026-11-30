@@ -15,7 +15,10 @@ pub struct StockModel {
     /// STEP file, in the same coordinates as the part's file (the part's
     /// placement is applied to it too). Empty = a box stock.
     pub path: String,
-    /// Moved by this much after the placement (mm).
+    /// Turned by this much (degrees, anticlockwise seen from above) about
+    /// its centre after the placement.
+    pub angle: f64,
+    /// Then moved by this much (mm).
     pub shift: P3,
 }
 
@@ -61,10 +64,18 @@ impl std::fmt::Debug for StockShape {
 
 impl StockShape {
     /// The stock model `raw` (as read from its file) with the part's
-    /// placement `pl`, then moved by `shift`.
-    pub fn new(raw: &Model, pl: &Placement, shift: P3) -> Result<StockShape, String> {
+    /// placement `pl`, turned by `angle` degrees about its centre (seen from
+    /// above), then moved by `shift`.
+    pub fn new(raw: &Model, pl: &Placement, angle: f64, shift: P3) -> Result<StockShape, String> {
         let m = raw.transformed(pl);
-        let mv = |p: P3| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]];
+        let pts = m.faces.iter().flat_map(|f| f.tris.iter().flatten());
+        let (lo, hi) = pts.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let (sn, cs) = angle.to_radians().sin_cos();
+        let mv = |p: P3| {
+            let d = [p[0] - c[0], p[1] - c[1]];
+            [c[0] + cs * d[0] - sn * d[1] + shift[0], c[1] + sn * d[0] + cs * d[1] + shift[1], p[2] + shift[2]]
+        };
         let tris: Vec<[P3; 3]> = m.faces.iter().flat_map(|f| f.tris.iter()).map(|t| [mv(t[0]), mv(t[1]), mv(t[2])]).collect();
         let edges: Vec<Vec<P3>> = m.edges.iter().map(|e| e.pts.iter().map(|&p| mv(p)).collect()).collect();
         StockShape::from_tris(tris, edges)

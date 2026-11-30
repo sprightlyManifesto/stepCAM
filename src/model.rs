@@ -356,6 +356,15 @@ pub struct Settings {
     pub face_pattern: crate::stepmill::FacingPattern,
     /// Strategy given to new Rough ops (its default stepover with it).
     pub rough_strategy: crate::stepmill::Strategy,
+    /// G-code origin given to new jobs.
+    pub origin_xy: crate::stepmill::OriginXY,
+    pub origin_z: crate::stepmill::OriginZ,
+    /// Height and width given to new mill tabs (mm).
+    pub tab_height: f64,
+    pub tab_width: f64,
+    /// Overcut given to new Rough and Profile ops: how far below their
+    /// bottom they cut (mm, shown as a negative Z offset).
+    pub overcut: f64,
 }
 
 impl Default for Settings {
@@ -376,8 +385,13 @@ impl Default for Settings {
             cutters: Cutter::DEFAULTS.to_vec(),
             thread_mills: ThreadSize::ALL.iter().map(|&t| ThreadMill::default_for(t)).collect(),
             engravers: Engraver::DEFAULTS.to_vec(),
-            face_pattern: crate::stepmill::FacingPattern::Unidirectional,
+            face_pattern: crate::stepmill::FacingPattern::Zigzag,
             rough_strategy: crate::stepmill::Strategy::Standard,
+            origin_xy: crate::stepmill::OriginXY::BottomLeft,
+            origin_z: crate::stepmill::OriginZ::StockTop,
+            tab_height: 1.0,
+            tab_width: 1.5,
+            overcut: 0.5,
         }
     }
 }

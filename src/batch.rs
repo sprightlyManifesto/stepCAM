@@ -15,7 +15,8 @@
 //!             // model as the stock (same coordinates as "step"; replaces the box)
 //!   "placement": {"rot": [[..],[..],[..]], "offset": [..]},  // optional
 //!   "rapid_above": 10,                                       // optional
-//!   "origin": {"xy": "bottom_left", "z": "stock_top"},       // optional program zero:
+//!   "origin": {"xy": "bottom_left", "z": "stock_top"},       // optional program zero
+//!             // (default: the settings' origin_xy / origin_z):
 //!             // xy: model | center | bottom_left | bottom_right | top_left | top_right | custom
 //!             // z: model | stock_top | stock_base | custom; "at": [x, y, z] for custom axes
 //!   "settings_file": "stepcam-settings.json",                // optional
@@ -49,7 +50,7 @@ struct Spec {
     #[serde(default)]
     rapid_above: Option<f64>,
     #[serde(default)]
-    origin: Option<stepmill::Origin>,
+    origin: Option<Map<String, Value>>,
     #[serde(default)]
     settings_file: Option<String>,
     #[serde(default)]
@@ -175,18 +176,29 @@ fn run(spec: &Spec) -> (Value, i32) {
         job.rapid_above = r;
     }
     if let Some(sm) = spec.stock_model.as_ref().filter(|m| m.is_set()) {
-        let shape = step::load(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm.shift));
+        let shape = step::load(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm.angle, sm.shift));
         match shape {
             Ok(sh) => job.stock_shape = Some(std::sync::Arc::new(sh)),
             Err(e) => return fail(vec![format!("stock model {}: {e}", sm.path)]),
         }
         let path = std::fs::canonicalize(&sm.path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| sm.path.clone());
-        job.stock_model = crate::stock::StockModel { path, shift: sm.shift };
+        job.stock_model = crate::stock::StockModel { path, ..sm.clone() };
     }
     let stock = job.stock_box(model.min, model.max);
     let stock_top = stock.1[2];
-    if let Some(o) = spec.origin {
-        job.origin = o;
+    job.stock_top = Some(stock_top);
+    // program zero: as given, the settings' defaults for new jobs for what is not
+    job.origin.xy = settings.origin_xy;
+    job.origin.z = settings.origin_z;
+    if let Some(given) = &spec.origin {
+        let mut o = serde_json::to_value(job.origin).unwrap_or_default();
+        for (k, v) in given {
+            o[k] = v.clone();
+        }
+        match serde_json::from_value(o) {
+            Ok(o) => job.origin = o,
+            Err(e) => return fail(vec![format!("origin: {e}")]),
+        }
     }
     job.origin.resolve(stock.0, stock.1);
     let mut warnings: Vec<String> = job.stock_issues(model.min, model.max);
@@ -217,7 +229,7 @@ fn run(spec: &Spec) -> (Value, i32) {
         return fail(errors);
     }
 
-    for (k, w) in stepmill::finish_warnings(&job.ops) {
+    for (k, w) in stepmill::op_warnings(&job.ops, &settings) {
         warnings.push(format!("operation {} ({}): {w}", k + 1, job.ops[k].label()));
     }
     // the rapid plane as on the Step Milling tab
@@ -228,6 +240,23 @@ fn run(spec: &Spec) -> (Value, i32) {
         Ok(c) => c,
         Err(e) => return (json!({"ok": false, "errors": e, "warnings": warnings, "ops": ops_report}), 1),
     };
+    // manual programs' warnings (shown in the Manual tab's editor in the
+    // app), from where each really starts
+    let o = job.origin.at;
+    let stock_prog = ([stock.0[0] - o[0], stock.0[1] - o[1], stock.0[2] - o[2]], [stock.1[0] - o[0], stock.1[1] - o[1], stock.1[2] - o[2]]);
+    for (k, op) in job.ops.iter().enumerate().filter(|(_, op)| op.enabled) {
+        if let stepmill::OpKind::Manual(m) = &op.kind {
+            let start = crate::manual::start_in(&code, k).unwrap_or_else(|| stepmill::manual_default_start(&job, &gen_settings, o));
+            let an = crate::manual::analyze(&m.flat().lines, &gen_settings, Some(stock_prog), start);
+            let ws: Vec<String> = an.diags.iter().filter(|d| !d.error).map(|d| format!("line {}: {}", d.line + 1, d.msg.lines().next().unwrap_or(""))).collect();
+            for w in ws.iter().take(5) {
+                warnings.push(format!("operation {} ({}): {w}", k + 1, op.label()));
+            }
+            if ws.len() > 5 {
+                warnings.push(format!("operation {} ({}): and {} more warnings", k + 1, op.label(), ws.len() - 5));
+            }
+        }
+    }
     let secs = estimate::estimate(&code, gen_settings.rapid_rate, gen_settings.max_accel);
     let mut report = json!({
         "ok": true,
@@ -372,6 +401,7 @@ fn build(o: &OpSpec, model: &step::Model, stock: ([f64; 3], [f64; 3]), stock_top
     };
     Ok(match o.kind.as_str() {
         "rough" => vec![OpKind::Rough(crate::rough_op(model, stock, s))],
+        "manual" => vec![OpKind::Manual(Default::default())],
         "finish" => vec![OpKind::Finish(crate::finish_op(model, stock, s))],
         "face" => faces()?.into_iter().map(|fi| up_flat(fi).map(|_| OpKind::Face(crate::face_op(model, fi, stock_top, s)))).collect::<Result<_, _>>()?,
         "pocket" => match o.on.as_deref() {
@@ -382,7 +412,7 @@ fn build(o: &OpSpec, model: &step::Model, stock: ([f64; 3], [f64; 3]), stock_top
                 .collect::<Result<_, _>>()?,
             Some(x) => return Err(format!("\"on\" must be \"face\" or \"edge\", not {x:?}")),
         },
-        "profile" => chains(edges()?).into_iter().map(|e| crate::edge_profile(model, e, stock_top).map(OpKind::Profile)).collect::<Result<_, _>>()?,
+        "profile" => chains(edges()?).into_iter().map(|e| crate::edge_profile(model, e, stock_top, s).map(OpKind::Profile)).collect::<Result<_, _>>()?,
         "engrave" => {
             let mut v = vec![];
             for p in &o.picks {
@@ -418,7 +448,7 @@ fn build(o: &OpSpec, model: &step::Model, stock: ([f64; 3], [f64; 3]), stock_top
             }
             v
         }
-        "tab" => edges()?.into_iter().map(|(e, p, a)| OpKind::Tab(crate::mill_tab(model, e, p, a))).collect(),
+        "tab" => edges()?.into_iter().map(|(e, p, a)| OpKind::Tab(crate::mill_tab(model, e, p, a, s))).collect(),
         "omit" => {
             let fills = faces()?.into_iter().map(|fi| crate::stepmill::omit_fill(model, fi).map_err(|e| format!("face at {}: {e}", pt(model, fi)))).collect::<Result<Vec<_>, _>>()?;
             vec![OpKind::Omit(crate::stepmill::OmitOp { fills })]
@@ -595,6 +625,18 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
         s.cutters.iter().copied().find(|c| c.tool == n).ok_or_else(|| format!("T{n} is not an end mill in the tool table"))
     };
     Ok(match kind {
+        OpKind::Manual(mut m) => {
+            // code (G-code text, in program coordinates) and name
+            for (k, v) in &p {
+                let text = v.as_str().ok_or_else(|| format!("manual: {k} must be text"))?;
+                match k.as_str() {
+                    "code" => m.blocks = crate::manual::ManualOp::from_code("", text).blocks,
+                    "name" => m.name = text.to_string(),
+                    _ => return Err(format!("unknown manual parameter {k:?} (valid: code, name)")),
+                }
+            }
+            OpKind::Manual(m)
+        }
         OpKind::Face(mut o) => {
             if let Some(t) = &tool {
                 o.cutter = cutter(t)?;
@@ -768,8 +810,11 @@ mod tests {
             assert_eq!(code, 0, "{r:#}");
             r
         };
-        let plain = run_with(json!({}));
+        let plain = run_with(json!({"xy": "model", "z": "model"}));
         let moved = run_with(json!({"xy": "bottom_left", "z": "stock_top"}));
+        // left out: the settings' defaults, stock bottom left and top
+        assert_eq!(run_with(json!({}))["gcode_text"], moved["gcode_text"]);
+        assert_eq!(run_with(json!({"z": "model"}))["origin"][2], json!(0.0));
         let (lo, hi) = (&moved["stock"]["min"], &moved["stock"]["max"]);
         assert_eq!(moved["origin"], json!([lo[0], lo[1], hi[2]]));
         assert_ne!(plain["gcode_text"], moved["gcode_text"]);

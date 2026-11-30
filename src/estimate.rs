@@ -46,6 +46,8 @@ fn segments(code: &str, rapid: f64) -> Vec<Seg> {
     let mut motion = 0u8;
     let mut feed = 0.0f64; // mm/s
     let mut stop = false;
+    let mut abs = true;
+    let mut plane = 17u8;
 
     for (ln, raw) in code.lines().enumerate() {
         let mut line = String::with_capacity(raw.len());
@@ -60,7 +62,7 @@ fn segments(code: &str, rapid: f64) -> Vec<Seg> {
             }
         }
         let mut target: [Option<f64>; 3] = [None; 3];
-        let (mut i, mut j) = (0.0, 0.0);
+        let mut off = [0.0; 3];
         for word in line.split_whitespace() {
             let mut ch = word.chars();
             let Some(letter) = ch.next() else { continue };
@@ -68,15 +70,22 @@ fn segments(code: &str, rapid: f64) -> Vec<Seg> {
             match letter.to_ascii_uppercase() {
                 'G' => {
                     let g = val.round() as i64;
-                    if (0..=3).contains(&g) && (val - g as f64).abs() < 1e-6 {
-                        motion = g as u8;
+                    if (val - g as f64).abs() < 1e-6 {
+                        match g {
+                            0..=3 => motion = g as u8,
+                            17..=19 => plane = g as u8,
+                            90 => abs = true,
+                            91 => abs = false,
+                            _ => {}
+                        }
                     }
                 }
                 'X' => target[0] = Some(val),
                 'Y' => target[1] = Some(val),
                 'Z' => target[2] = Some(val),
-                'I' => i = val,
-                'J' => j = val,
+                'I' => off[0] = val,
+                'J' => off[1] = val,
+                'K' => off[2] = val,
                 'F' => feed = val / 60.0,
                 'M' if val.round() as i64 == 6 => stop = true,
                 _ => {}
@@ -85,7 +94,7 @@ fn segments(code: &str, rapid: f64) -> Vec<Seg> {
         if target.iter().all(|t| t.is_none()) {
             continue;
         }
-        let end = [target[0].or(pos[0]), target[1].or(pos[1]), target[2].or(pos[2])];
+        let end = crate::manual::resolve(abs, pos, target);
         if let (Some(sx), Some(sy), Some(sz)) = (pos[0], pos[1], pos[2]) {
             let start = [sx, sy, sz];
             // unknown axes (first moves) count as not moving
@@ -94,29 +103,7 @@ fn segments(code: &str, rapid: f64) -> Vec<Seg> {
             let vmax = if motion == 0 || feed <= 0.0 { rapid } else { feed };
             let mut pts = vec![];
             if motion == 2 || motion == 3 {
-                let c = [start[0] + i, start[1] + j];
-                let r0 = (start[0] - c[0]).hypot(start[1] - c[1]);
-                let r1 = (e[0] - c[0]).hypot(e[1] - c[1]);
-                let a0 = (start[1] - c[1]).atan2(start[0] - c[0]);
-                let a1 = (e[1] - c[1]).atan2(e[0] - c[0]);
-                let tau = std::f64::consts::TAU;
-                let mut sweep = a1 - a0;
-                if motion == 3 {
-                    while sweep <= 1e-9 {
-                        sweep += tau;
-                    }
-                } else {
-                    while sweep >= -1e-9 {
-                        sweep -= tau;
-                    }
-                }
-                let n = (sweep.abs() / ARC_STEP).ceil().max(1.0) as usize;
-                for k in 1..=n {
-                    let t = k as f64 / n as f64;
-                    let a = a0 + sweep * t;
-                    let r = r0 + (r1 - r0) * t;
-                    pts.push(if k == n { e } else { [c[0] + r * a.cos(), c[1] + r * a.sin(), start[2] + (e[2] - start[2]) * t] });
-                }
+                pts.extend(crate::gcode::arc_points(motion == 2, plane, start, e, off, |_| ARC_STEP));
             } else {
                 pts.push(e);
             }

@@ -58,7 +58,7 @@ _COMMON = {
     "ramp": "ramp_angle",
 }
 _ALIASES = {
-    "rough": {**_COMMON, "stock_to_leave": "allowance", "overcut": "overcut_z", "layer": "layer_height", "finish_each_layer": "finish_layers"},
+    "rough": {**_COMMON, "stock_to_leave": "allowance", "layer": "layer_height", "finish_each_layer": "finish_layers"},
     "finish": {"stock_to_leave": "allowance", "z_step": "layer_height", "step": "layer_height"},
     "face": {**_COMMON, "extra": "overlap", "extra_past_outline": "overlap"},
     "pocket": {**_COMMON, "finish_allowance": "finish", "floor_z": "z", "bottom_z": "z", "islands": "keep_islands"},
@@ -193,11 +193,12 @@ class Job:
     settings_file:  a settings JSON saved from the app (Tools & Settings tab).
     settings:       overrides, by field name, e.g. {"spindle_rpm": 12000,
                     "coolant": False, "max_accel": 300}.
-    origin_xy:      program X0 Y0: "model" (default, the part's own zero),
-                    "center", "bottom_left", "bottom_right", "top_left",
-                    "top_right" (of the stock, seen from above), or (x, y).
-    origin_z:       program Z0: "model" (default), "stock_top", "stock_base"
-                    or a Z value. The G-code is written relative to the origin
+    origin_xy:      program X0 Y0: "model" (the part's own zero), "center",
+                    "bottom_left", "bottom_right", "top_left", "top_right"
+                    (of the stock, seen from above), or (x, y). Default: the
+                    settings' origin_xy ("bottom_left" unless changed).
+    origin_z:       program Z0: "model", "stock_top", "stock_base" or a Z
+                    value. Default: the settings' origin_z ("stock_top"). The G-code is written relative to the origin
                     directly (no G10 / G53 / work offsets).
     placement:      optional {"rot": 3x3, "offset": [x, y, z]} applied to the model.
     binary:         path of the stepcam program (see find_binary()).
@@ -214,8 +215,8 @@ class Job:
         rapid_above: float = 10.0,
         settings_file: Optional[str] = None,
         settings: Optional[dict] = None,
-        origin_xy: Union[str, Sequence[float]] = "model",
-        origin_z: Union[str, float] = "model",
+        origin_xy: Union[str, Sequence[float], None] = None,
+        origin_z: Union[str, float, None] = None,
         placement: Optional[dict] = None,
         binary: Optional[str] = None,
     ):
@@ -232,16 +233,19 @@ class Job:
         self.settings = dict(settings or {})
         self.placement = placement
         self.binary = binary
+        # (left out: stepCAM uses the settings' defaults)
+        self.origin: dict = {}
         at = [0.0, 0.0, 0.0]
         if isinstance(origin_xy, str):
-            xy = origin_xy
-        else:
-            xy, at[0], at[1] = "custom", float(origin_xy[0]), float(origin_xy[1])
+            self.origin["xy"] = origin_xy
+        elif origin_xy is not None:
+            self.origin["xy"], at[0], at[1] = "custom", float(origin_xy[0]), float(origin_xy[1])
         if isinstance(origin_z, str):
-            z = origin_z
-        else:
-            z, at[2] = "custom", float(origin_z)
-        self.origin = {"xy": xy, "z": z, "at": at}
+            self.origin["z"] = origin_z
+        elif origin_z is not None:
+            self.origin["z"], at[2] = "custom", float(origin_z)
+        if self.origin:
+            self.origin["at"] = at
         self.ops: list = []
         self.job_path: Optional[str] = None
 
@@ -282,6 +286,11 @@ class Job:
         for k, v in params.items():
             if v is None:
                 continue
+            if k == "overcut" and kind in ("rough", "profile"):
+                # a Z offset below the bottom (-0.5 = 0.5 mm below), as the app shows it
+                if v > 0:
+                    raise ValueError("overcut is a Z offset below the bottom: give it <= 0 (e.g. -0.5)")
+                k, v = "overcut_z", -v
             p[aliases.get(k, k)] = v
         op = {"type": kind, "picks": picks, "params": p, "enabled": enabled}
         if on:
@@ -296,7 +305,9 @@ class Job:
         tool, layer_height, stepover (%), stock_to_leave, feed, speed,
         ramp_angle, entry ("helix" / "zigzag" / "plunge"), strategy
         ("standard" / "adaptive" / "mixed": trochoids only on the outermost
-        loop, standard passes elsewhere), start_z, bottom_z, overcut_z, clear_voids,
+        loop, standard passes elsewhere), start_z, bottom_z, overcut (Z offset of
+        the last layer from bottom_z, default -0.5 from the settings: 0.5 mm
+        below it), clear_voids,
         facing (pattern of the stock facing: "unidirectional" / "zigzag" /
         "spiral" / "square_spiral"), outside_dir ("climb" / "conventional":
         the single pass per layer round the outside, standard strategy),
@@ -305,6 +316,16 @@ class Job:
         chamfers are still cleared).
         """
         return self._add("rough", [], params, enabled=enabled)
+
+    def manual(self, code: str, *, name: str = "Manual program", enabled: bool = True) -> "Job":
+        """A hand-written G-code program (a Manual op, as on the Manual tab),
+        sent as it is written. The code is in program coordinates (relative
+        to the G-code origin); incremental (G91) moves start where the op
+        before it leaves the tool, or above X0 Y0 at the clearance height
+        over the stock top if it is the first. Its errors stop generate();
+        its warnings (e.g. a cut with the spindle off) are in Result.warnings.
+        """
+        return self._add("manual", [], {"code": code, "name": name}, enabled=enabled)
 
     def finish(self, *, enabled: bool = True, **params) -> "Job":
         """Finish the part's walls after roughing (Finish on the Step Milling
@@ -346,7 +367,9 @@ class Job:
 
         side ("outside" / "inside" / "center"), direction ("climb" /
         "conventional", closed loops inside / outside), tool,
-        depth_per_pass, ramp_angle, feed, speed, start_z, bottom_z.
+        depth_per_pass, ramp_angle, feed, speed, start_z, bottom_z, overcut
+        (Z offset of the last pass from bottom_z, default -0.5 from the
+        settings: 0.5 mm below it).
         """
         es = self._edges(edges, faces_ok=True)
         return self._add("profile", [p for e in es for p in _edge_picks(e)], {"side": side, **params}, enabled=enabled)
@@ -417,7 +440,8 @@ class Job:
             s["settings"] = self.settings
         if self.placement:
             s["placement"] = self.placement
-        s["origin"] = self.origin
+        if self.origin:
+            s["origin"] = self.origin
         if gcode:
             s["gcode_out"] = str(gcode)
         if job:

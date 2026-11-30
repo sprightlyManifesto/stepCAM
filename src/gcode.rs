@@ -133,6 +133,58 @@ pub fn fmt(v: f64) -> String {
     s
 }
 
+/// The axes of an arc plane (17 = G17 XY, 18 = G18 ZX, 19 = G19 YZ): the
+/// two in the plane, ordered so the arc's anticlockwise (G3) is seen from the
+/// third, and the third.
+pub fn plane_axes(plane: u8) -> (usize, usize, usize) {
+    match plane {
+        18 => (2, 0, 1),
+        19 => (1, 2, 0),
+        _ => (0, 1, 2),
+    }
+}
+
+/// Points along an arc from `a` to `e` (after `a`, ending exactly at `e`):
+/// centre `a + off` (I J K, only the plane's two count), clockwise if `cw`,
+/// a helix along the plane's third axis. `step` gives the angle step for a
+/// radius.
+pub fn arc_points(cw: bool, plane: u8, a: [f64; 3], e: [f64; 3], off: [f64; 3], step: impl Fn(f64) -> f64) -> Vec<[f64; 3]> {
+    let (u, v, w) = plane_axes(plane);
+    let c = [a[u] + off[u], a[v] + off[v]];
+    let r0 = (a[u] - c[0]).hypot(a[v] - c[1]);
+    let r1 = (e[u] - c[0]).hypot(e[v] - c[1]);
+    let a0 = (a[v] - c[1]).atan2(a[u] - c[0]);
+    let a1 = (e[v] - c[1]).atan2(e[u] - c[0]);
+    let tau = std::f64::consts::TAU;
+    let mut sweep = a1 - a0;
+    if cw {
+        while sweep >= -1e-9 {
+            sweep -= tau;
+        }
+    } else {
+        while sweep <= 1e-9 {
+            sweep += tau;
+        }
+    }
+    let st = step(r0.max(r1).max(1e-6)).max(1e-4);
+    let n = (sweep.abs() / st).ceil().max(1.0) as usize;
+    (1..=n)
+        .map(|k| {
+            if k == n {
+                return e;
+            }
+            let f = k as f64 / n as f64;
+            let ang = a0 + sweep * f;
+            let r = r0 + (r1 - r0) * f;
+            let mut p = [0.0; 3];
+            p[u] = c[0] + r * ang.cos();
+            p[v] = c[1] + r * ang.sin();
+            p[w] = a[w] + (e[w] - a[w]) * f;
+            p
+        })
+        .collect()
+}
+
 /// Radii (tool-centre path) of the concentric helical rings needed to bore
 /// a hole of `hole_dia` with a cutter of `tool_dia`. The last ring is the
 /// finished wall. If the cutter is less than half the hole diameter a single

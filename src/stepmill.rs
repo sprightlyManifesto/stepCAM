@@ -395,6 +395,8 @@ pub struct ProfileOp {
     pub depth_per_pass: f64,
     /// Inside / outside a closed loop: which way it runs (every layer the same).
     pub direction: CutDir,
+    /// Extra depth below `z` for the last pass (e.g. to cut through).
+    pub overcut_z: f64,
 }
 
 impl Default for ProfileOp {
@@ -413,7 +415,15 @@ impl Default for ProfileOp {
             start_z: 0.0,
             depth_per_pass: 1.0,
             direction: CutDir::Climb,
+            overcut_z: 0.0,
         }
+    }
+}
+
+impl ProfileOp {
+    /// Deepest Z actually cut: the final depth less the overcut.
+    pub fn final_z(&self) -> f64 {
+        self.z - self.overcut_z.max(0.0)
     }
 }
 
@@ -433,7 +443,7 @@ pub struct MillTab {
 
 impl Default for MillTab {
     fn default() -> Self {
-        MillTab { center: [0.0; 3], angle: 0.0, z_height: 1.5, width: 5.0, depth: 3.0, edges: vec![] }
+        MillTab { center: [0.0; 3], angle: 0.0, z_height: 1.0, width: 1.5, depth: 3.0, edges: vec![] }
     }
 }
 
@@ -468,6 +478,8 @@ pub enum OpKind {
     Thread(ThreadOp),
     /// Areas every later op treats as filled in (left uncut).
     Omit(OmitOp),
+    /// A hand-written program (Manual tab), sent as it is.
+    Manual(crate::manual::ManualOp),
 }
 
 /// Areas picked on the model that the ops after this one treat as filled in.
@@ -753,7 +765,7 @@ impl StepOp {
             ),
             OpKind::Tab(t) => format!("Mill tab at X{} Y{} Z{}", fmt(t.center[0]), fmt(t.center[1]), fmt(t.center[2])),
             OpKind::Omit(m) => format!("Omit {} area{}", m.fills.len(), if m.fills.len() == 1 { "" } else { "s" }),
-            OpKind::Profile(p) => format!("Profile {} to Z{}", p.side.name(), fmt(p.z)),
+            OpKind::Profile(p) => format!("Profile {} to Z{}", p.side.name(), fmt(p.final_z())),
             OpKind::Rough(r) => format!("Rough to Z{} ({} mm layers)", fmt(r.final_z()), fmt(r.layer_height)),
             OpKind::Finish(r) => format!("Finish walls to Z{} ({} mm steps)", fmt(r.bottom_z), fmt(r.layer_height)),
             OpKind::Engrave(e) => {
@@ -766,6 +778,7 @@ impl StepOp {
                 let n = t.group.parse_locations().map(|l| l.len()).unwrap_or(0);
                 format!("Thread {} x{} - {} hole(s) from Z{}", t.group.thread.name(), fmt(t.group.thread.pitch()), n, fmt(t.group.start_z))
             }
+            OpKind::Manual(m) => format!("Manual: {} ({} lines)", m.name, m.line_count()),
         }
     }
     /// Surface the op was made from (None for edge-based ops).
@@ -788,7 +801,7 @@ impl StepOp {
                 engrave::EngraveTool::Bit(_) => None,
             },
             OpKind::Thread(t) => Some(&mut t.group.cutter),
-            OpKind::Tab(_) | OpKind::Omit(_) => None,
+            OpKind::Tab(_) | OpKind::Omit(_) | OpKind::Manual(_) => None,
         }
     }
     /// Faces to highlight for the op.
@@ -814,7 +827,7 @@ impl StepOp {
             OpKind::Pocket(p) => &p.edges,
             OpKind::Tab(t) => &t.edges,
             OpKind::Profile(p) => &p.edges,
-            OpKind::Face(_) | OpKind::Rough(_) | OpKind::Finish(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) => &[],
+            OpKind::Face(_) | OpKind::Rough(_) | OpKind::Finish(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => &[],
         }
     }
 }
@@ -831,6 +844,9 @@ pub struct StepJob {
     /// The stock model, loaded and placed (set by whoever loads the job).
     #[serde(skip)]
     pub stock_shape: Option<std::sync::Arc<crate::stock::StockShape>>,
+    /// Top of the stock (model coordinates; None: no stock), set with it.
+    #[serde(skip)]
+    pub stock_top: Option<f64>,
     /// Rapid plane height above the stock or part top, whichever is higher.
     pub rapid_above: f64,
     /// Program zero: every X / Y / Z in the G-code is relative to it.
@@ -840,7 +856,7 @@ pub struct StepJob {
 
 impl Default for StepJob {
     fn default() -> Self {
-        StepJob { step_path: String::new(), placement: Default::default(), stock: Default::default(), stock_model: Default::default(), stock_shape: None, rapid_above: 10.0, origin: Default::default(), ops: vec![] }
+        StepJob { step_path: String::new(), placement: Default::default(), stock: Default::default(), stock_model: Default::default(), stock_shape: None, stock_top: None, rapid_above: 10.0, origin: Default::default(), ops: vec![] }
     }
 }
 
@@ -986,10 +1002,20 @@ pub fn shift_code(code: &str, origin: P3) -> String {
         return code.to_string();
     }
     let mut out = String::with_capacity(code.len() + code.len() / 8);
+    // incremental (G91) moves and machine coordinates (G53) stay as they are
+    let mut inc = false;
     for line in code.lines() {
         // split off the comment: ( ... ) or ; ...
         let cut = line.find(|c| c == '(' || c == ';').unwrap_or(line.len());
         let (words, comment) = line.split_at(cut);
+        let g = |n: f64| words.split_whitespace().any(|w| w.len() > 1 && w[..1].eq_ignore_ascii_case("g") && w[1..].parse::<f64>().map_or(false, |v| v == n));
+        if g(91.0) {
+            inc = true;
+        }
+        if g(90.0) {
+            inc = false;
+        }
+        let keep = inc || g(53.0);
         let mut first = true;
         for w in words.split_whitespace() {
             if !first {
@@ -1004,7 +1030,7 @@ pub fn shift_code(code: &str, origin: P3) -> String {
                 _ => None,
             };
             match (k, ch.as_str().parse::<f64>()) {
-                (Some(k), Ok(v)) => {
+                (Some(k), Ok(v)) if !keep => {
                     out.push_str(&w[..1]);
                     out.push_str(&fmt(v - origin[k]));
                 }
@@ -2568,7 +2594,7 @@ fn profile_moves(op: &ProfileOp, retract: f64) -> Result<Vec<Mv>, String> {
         let mut z_prev = op.start_z;
         // (closed loops: how far the last layer's ramp ran above its depth)
         let mut wedge = 0.0;
-        for z in levels(op.start_z, op.z, op.depth_per_pass) {
+        for z in levels(op.start_z, op.final_z(), op.depth_per_pass) {
             let ramp = (z_prev - z) / tan;
             let z_of = |d: f64| (z_prev - d * tan).max(z);
             if closed {
@@ -2591,7 +2617,7 @@ fn profile_moves(op: &ProfileOp, retract: f64) -> Result<Vec<Mv>, String> {
         }
         if closed && wedge > 1e-9 {
             // the last ramp, again at depth
-            let z = op.z;
+            let z = op.final_z();
             walk(&mut out, &seq, true, wedge.min(len), &|_| z, op.feed);
         }
         out.rapid([out.pos[0], out.pos[1], retract]);
@@ -3252,6 +3278,27 @@ pub fn finish_warnings(ops: &[StepOp]) -> Vec<(usize, String)> {
     out
 }
 
+/// Warnings for the ops list (op index, text): Finish without a Rough
+/// before it, and roughing round the outside with no mill tabs to hold the
+/// part once it is cut free.
+pub fn op_warnings(ops: &[StepOp], s: &Settings) -> Vec<(usize, String)> {
+    // (a manual program's warnings are shown only in its editor)
+    let _ = s;
+    let mut out = finish_warnings(ops);
+    let tabs = ops.iter().any(|o| o.enabled && matches!(o.kind, OpKind::Tab(_)));
+    if !tabs {
+        for (i, o) in ops.iter().enumerate().filter(|(_, o)| o.enabled) {
+            if let OpKind::Rough(r) = &o.kind {
+                if !r.inside_only {
+                    out.push((i, "no mill tabs: roughing round the outside can cut the part free of the stock - add mill tabs, or tick Inside only".to_string()));
+                }
+            }
+        }
+    }
+    out.sort_by_key(|w| w.0);
+    out
+}
+
 /// How far above a layer a Finish op may rapid down to before a lap: the
 /// last enabled Rough op before it (with a cutter no bigger) left nothing
 /// higher than one roughing layer above any finishing layer; without one,
@@ -3557,7 +3604,7 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
     let (start, floor, cutter, dpp, feed, speed) = match &op.kind {
         OpKind::Face(f) => (f.start_z, f.z, f.cutter, f.depth_per_pass, f.feed, f.speed),
         OpKind::Pocket(p) => (p.start_z, p.z, p.cutter, p.depth_per_pass, p.feed, p.speed),
-        OpKind::Profile(p) => (p.start_z, p.z, p.cutter, p.depth_per_pass, p.feed, p.speed),
+        OpKind::Profile(p) => (p.start_z, p.final_z(), p.cutter, p.depth_per_pass, p.feed, p.speed),
         OpKind::Rough(r) => (r.start_z, r.final_z(), r.cutter, r.layer_height, r.feed, r.speed),
         OpKind::Finish(r) => (r.start_z, r.bottom_z, r.cutter, r.layer_height, r.feed, r.speed),
         OpKind::Engrave(g) => {
@@ -3594,6 +3641,17 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
             return e;
         }
         OpKind::Omit(_) => return e,
+        OpKind::Manual(m) => {
+            // (the arcs are checked from where the program really starts
+            // when it is generated)
+            let an = crate::manual::analyze(&m.flat().lines, s, None, [0.0, 0.0, s.clearance]);
+            let errs: Vec<String> = an.errors().filter(|d| !d.msg.starts_with("the arc's end")).map(|d| format!("line {}: {}", d.line + 1, d.msg.lines().next().unwrap_or(""))).collect();
+            e.extend(errs.iter().take(5).cloned());
+            if errs.len() > 5 {
+                e.push(format!("and {} more errors (see the Manual tab)", errs.len() - 5));
+            }
+            return e;
+        }
     };
     if s.lookup(cutter).is_none() {
         e.push(format!("T{} is not in the tool table", cutter.tool));
@@ -3640,13 +3698,16 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
             e.push("stock to leave must be >= 0".into());
         }
         if r.overcut_z < 0.0 {
-            e.push("overcut Z must be >= 0".into());
+            e.push("overcut Z must be <= 0 (it cuts below Bottom Z)".into());
         }
         if r.faces.is_empty() {
             e.push("no model faces - import a STEP model".into());
         }
     }
     if let OpKind::Profile(p) = &op.kind {
+        if p.overcut_z < 0.0 {
+            e.push("overcut Z must be <= 0 (it cuts below the final depth)".into());
+        }
         if !(p.ramp_angle > 0.0 && p.ramp_angle <= 90.0) {
             e.push("ramp angle must be > 0 and <= 90 degrees".into());
         }
@@ -3672,6 +3733,13 @@ fn with_stock(mut op: RoughOp, job: &StepJob) -> RoughOp {
         op.stock_shape = job.stock_shape.clone();
     }
     op
+}
+
+/// Where a manual program with no ops before it starts (program
+/// coordinates): above X0 Y0 by the clearance over the stock top (over Z0
+/// with no stock).
+pub fn manual_default_start(job: &StepJob, s: &Settings, origin: P3) -> P3 {
+    [0.0, 0.0, job.stock_top.map_or(0.0, |t| t - origin[2]) + s.clearance]
 }
 
 pub fn generate(job: &StepJob, s: &Settings) -> Result<String, Vec<String>> {
@@ -3724,7 +3792,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
     }
     let cutting: Vec<(usize, &StepOp)> = job.ops.iter().enumerate().filter(|(_, o)| o.enabled && !matches!(o.kind, OpKind::Tab(_) | OpKind::Omit(_))).collect();
     if cutting.is_empty() && errors.is_empty() {
-        errors.push("no Face, Pocket, Profile, Rough, Finish, Engrave or Thread operations - right-click a surface or an edge in the 3D view".into());
+        errors.push("no Face, Pocket, Profile, Rough, Finish, Engrave, Thread or Manual operations - right-click a surface or an edge in the 3D view".into());
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -3785,6 +3853,49 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             w.line(format!("G0 Z{}", fmt(s.safe_z)));
             continue;
         }
+        // a manual program goes in as it is: it is in program coordinates,
+        // so it is moved to the model's here (the whole program is moved
+        // back at the end), and only once whatever the copies
+        if let OpKind::Manual(m) = &op.kind {
+            let code = m.code();
+            // it starts where the ops before it left the tool, or above
+            // program X0 Y0 if there are none
+            let here = crate::manual::end_modal(&w.s, crate::manual::Modal::default()).pos;
+            let (start, moved) = match here {
+                [Some(x), Some(y), Some(z)] => ([x - origin[0], y - origin[1], z - origin[2]], false),
+                _ => (manual_default_start(job, s, origin), true),
+            };
+            let an = crate::manual::analyze(&m.flat().lines, s, None, start);
+            let errs: Vec<String> = an.errors().map(|d| format!("op {}: line {}: {}", i + 1, d.line + 1, d.msg.lines().next().unwrap_or(""))).collect();
+            if !errs.is_empty() {
+                return Err(errs);
+            }
+            w.line(String::new());
+            w.line(format!("(op {}: {})", i + 1, op.label()));
+            if moved {
+                w.line(format!("G0 Z{}", fmt(start[2] + origin[2])));
+                w.line(format!("G0 X{} Y{}", fmt(start[0] + origin[0]), fmt(start[1] + origin[1])));
+            }
+            w.raw(&shift_code(&code, [-origin[0], -origin[1], -origin[2]]));
+            if !code.is_empty() && !code.ends_with('\n') {
+                w.s.push('\n');
+            }
+            // back to absolute XY moves for what follows
+            let after = crate::manual::end_modal(&code, crate::manual::Modal::default());
+            if after.inc || after.plane != 17 {
+                w.line("G90 G17".into());
+            }
+            let (tool, spindle) = crate::manual::end_state(&code);
+            if let Some(t) = tool {
+                w.tool = Some(t);
+            }
+            if !spindle {
+                // restart the spindle for the next op
+                w.rpm = -1.0;
+            }
+            w.line(format!("G0 Z{}", fmt(s.safe_z)));
+            continue;
+        }
         let mill = |c: Cutter| (c.tool_number(), c.dia() / 2.0, format!("endmill Ø{} flute {}", fmt(c.dia()), fmt(c.flute_len())));
         let ((t, tool_r, tool_desc), speed, start_z) = match &op.kind {
             OpKind::Face(f) => (mill(f.cutter), f.speed, f.start_z),
@@ -3792,7 +3903,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             OpKind::Profile(p) => (mill(p.cutter), p.speed, p.start_z),
             OpKind::Rough(r) | OpKind::Finish(r) => (mill(r.cutter), r.speed, r.start_z),
             OpKind::Engrave(g) => ((g.tool.tool_number(), g.tool.width_at(g.depth) / 2.0, g.tool.describe()), g.speed, g.z),
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) => unreachable!(),
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
         };
         let retract = start_z.max(tabs_top) + s.clearance;
         let mut moves = match &op.kind {
@@ -3821,7 +3932,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
                 Ok(m) => m,
                 Err(e) => return Err(vec![format!("op {}: {e}", i + 1)]),
             },
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) => unreachable!(),
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
         };
         let start = match moves.first() {
             Some(Mv::Rapid(p)) | Some(Mv::Feed(p, _)) => [p[0], p[1], s.safe_z],
@@ -3964,6 +4075,7 @@ mod tests {
             stock: Default::default(),
             stock_model: Default::default(),
             stock_shape: None,
+            stock_top: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -4053,6 +4165,7 @@ mod tests {
             stock: Default::default(),
             stock_model: Default::default(),
             stock_shape: None,
+            stock_top: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -4142,6 +4255,7 @@ mod tests {
             stock: Default::default(),
             stock_model: Default::default(),
             stock_shape: None,
+            stock_top: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -4191,6 +4305,72 @@ mod tests {
         let pts: Vec<P2> = moves.iter().filter_map(|m| if let Mv::Feed(p, _) = m { Some([p[0], p[1]]) } else { None }).collect();
         let area: f64 = pts.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum();
         assert!(area < 0.0, "outside profile should run CW");
+    }
+
+    #[test]
+    fn manual_programs_go_out_as_written() {
+        let st = Settings::default();
+        let t = st.cutters[0].tool;
+        let code = format!("T{t} M6\nS9000 M3\nG0 X1 Y2 Z3\nG1 Z-1 F100\nG2 X3 Y2 I1 J0\nM5");
+        let mut job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Manual(crate::manual::ManualOp::from_code("m", &code)) }], ..Default::default() };
+        // with the origin moved: the code is in program coordinates already
+        job.origin.at = [10.0, -5.0, 2.0];
+        let out = generate(&job, &st).unwrap();
+        for l in code.lines() {
+            assert!(out.lines().any(|o| o == l), "{l:?} missing from\n{out}");
+        }
+        assert!(out.contains("(op 1: Manual: m (6 lines))"));
+        // errors stop the program; warnings are listed with the op
+        job.ops[0].kind = OpKind::Manual(crate::manual::ManualOp::from_code("m", "G0 X0 Y0 Z1\nG1 Z-1 F100 Q"));
+        let errs = generate(&job, &st).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("line 2")), "{errs:?}");
+        // warnings stay in the editor
+        job.ops[0].kind = OpKind::Manual(crate::manual::ManualOp::from_code("m", "G0 X0 Y0 Z1\nG1 Z-1 F100"));
+        assert!(op_warnings(&job.ops, &st).is_empty());
+        // a following op restarts the spindle the manual code stopped
+        let (tool, on) = crate::manual::end_state(&code);
+        assert_eq!((tool, on), (Some(t), false));
+    }
+
+    #[test]
+    fn manual_programs_start_where_the_op_before_ends() {
+        let st = Settings::default();
+        let t = st.cutters[0].tool;
+        // incremental moves from the default start: above X0 Y0
+        let code = format!("T{t} M6\nS9000 M3\nG91 G1 X5 F100\nG2 X5 Y5 I0 J5");
+        let mut job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Manual(crate::manual::ManualOp::from_code("m", &code)) }], ..Default::default() };
+        job.origin.at = [10.0, -5.0, 2.0];
+        job.stock_top = Some(4.0);
+        let out = generate(&job, &st).unwrap();
+        let z = 2.0 + st.clearance;
+        let after: Vec<&str> = out.lines().skip_while(|l| !l.starts_with("(op 1:")).collect();
+        assert_eq!(&after[1..3], [format!("G0 Z{}", fmt(z)), "G0 X0 Y0".to_string()]);
+        assert!(out.contains("G91 G1 X5 F100") && out.contains("\nG90 G17\n"), "{out}");
+        // a second program carries on from where the first leaves the tool
+        let second = "G91 G2 X5 Y-5 I0 J-5 F100";
+        job.ops.push(StepOp { enabled: true, kind: OpKind::Manual(crate::manual::ManualOp::from_code("n", second)) });
+        let out = generate(&job, &st).unwrap();
+        assert_eq!(crate::manual::start_in(&out, 1), Some([10.0, 5.0, fmt(st.safe_z - 2.0).parse().unwrap()]));
+        // ... and its arcs are checked from there
+        job.ops[1].kind = OpKind::Manual(crate::manual::ManualOp::from_code("n", "G0 X1 Y0\nG2 X0 Y1 I-1 J0 F100\nG2 X5 Y0 I1 J0"));
+        let errs = generate(&job, &st).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("op 2: line 3") && e.contains("circle")), "{errs:?}");
+    }
+
+    #[test]
+    fn shifting_leaves_incremental_moves() {
+        assert_eq!(shift_code("G0 X1 Y1\nG91 G1 X2\nY3\nG90 X3\nG53 G0 Z0", [1.0, 0.0, 0.0]), "G0 X0 Y1\nG91 G1 X2\nY3\nG90 X2\nG53 G0 Z0\n");
+    }
+
+    #[test]
+    fn profile_overcut_goes_below_bottom() {
+        let op = ProfileOp { path: rect(), closed: true, side: ProfileSide::Center, z: -2.0, start_z: 0.0, depth_per_pass: 1.0, ..Default::default() };
+        let low = |op: &ProfileOp| profile_moves(op, 2.0).unwrap().iter().filter_map(|m| if let Mv::Feed(p, _) = m { Some(p[2]) } else { None }).fold(f64::INFINITY, f64::min);
+        assert!((low(&op) + 2.0).abs() < 1e-9);
+        let over = ProfileOp { overcut_z: 0.5, ..op.clone() };
+        assert!((low(&over) + 2.5).abs() < 1e-9);
+        let bad = ProfileOp { overcut_z: -1.0, ..op };
+        assert!(validate(&StepOp { enabled: true, kind: OpKind::Profile(bad) }, &Settings::default(), f64::NEG_INFINITY).iter().any(|e| e.contains("overcut")));
     }
 
     #[test]
@@ -5964,7 +6144,7 @@ mod stock_model_tests {
         let m = crate::step::parse_model(include_str!("../testdata/pocket_block.step")).unwrap();
         let mut job = StepJob { stock: Stock { x: 2.0, y: 2.0, z: 1.0, ..Default::default() }, ..Default::default() };
         if let Some(s) = shape {
-            job.stock_model = crate::stock::StockModel { path: "casting.step".into(), shift: [0.0; 3] };
+            job.stock_model = crate::stock::StockModel { path: "casting.step".into(), ..Default::default() };
             job.stock_shape = Some(Arc::new(s));
         }
         let (smin, smax) = job.stock_box(m.min, m.max);

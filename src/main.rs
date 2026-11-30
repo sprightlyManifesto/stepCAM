@@ -5,6 +5,8 @@ mod engrave;
 mod estimate;
 mod gcode;
 mod help;
+mod manual;
+mod manualview;
 mod model;
 mod nest;
 mod sim;
@@ -28,8 +30,14 @@ fn main() -> eframe::Result<()> {
     if args.first().map(String::as_str) == Some("batch") {
         std::process::exit(batch::main(&args[1..]));
     }
-    // `stepcam job.stepcam.json` opens that job
-    let job_arg = args.into_iter().find(|a| a.ends_with(".json"));
+    // `stepcam [job.stepcam.json] [-model part.step]`
+    let (job_arg, model_arg) = match parse_args(&args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("stepcam: {e}\n\nusage: stepcam [job.stepcam.json] [-model part.step]\n       stepcam batch spec.json");
+            std::process::exit(2);
+        }
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 850.0])
@@ -38,18 +46,60 @@ fn main() -> eframe::Result<()> {
     };
     eframe::run_native("stepCAM", options, Box::new(move |_cc| {
         let mut app = StepCamApp::default();
+        app.apply_app_defaults();
         if let Some(p) = job_arg {
             app.job_path = p;
             app.load_job();
+            app.tab = Tab::StepMilling;
+        }
+        if let Some(p) = model_arg {
+            app.import_step_path(p);
             app.tab = Tab::StepMilling;
         }
         Ok(Box::new(app))
     }))
 }
 
+/// The job file and the STEP model (`-model path`, `--model path` or
+/// `-model=path`) given on the command line.
+fn parse_args(args: &[String]) -> Result<(Option<String>, Option<String>), String> {
+    let (mut job, mut model) = (None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-model" | "--model" => match it.next() {
+                Some(p) => model = Some(p.clone()),
+                None => return Err(format!("{a} needs the STEP file to load")),
+            },
+            _ => {
+                if let Some(p) = a.strip_prefix("-model=").or_else(|| a.strip_prefix("--model=")) {
+                    model = Some(p.to_string());
+                } else if a.ends_with(".json") {
+                    job = Some(a.clone());
+                } else if [".step", ".stp"].iter().any(|e| a.to_lowercase().ends_with(e)) {
+                    model = Some(a.clone());
+                } else {
+                    return Err(format!("don't know what to do with {a:?}"));
+                }
+            }
+        }
+    }
+    if let Some(m) = &mut model {
+        if !std::path::Path::new(m.as_str()).is_file() {
+            return Err(format!("no STEP file {m:?}"));
+        }
+        // (saved jobs find it from anywhere)
+        if let Ok(p) = std::fs::canonicalize(m.as_str()) {
+            *m = p.to_string_lossy().into_owned();
+        }
+    }
+    Ok((job, model))
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     StepMilling,
+    Manual,
     Nest,
     Simulator,
     Settings,
@@ -68,6 +118,11 @@ enum OpAction {
     Remove(usize),
     MoveUp(usize),
     MoveDown(usize),
+    EditManual(usize),
+    /// Run the program of this name.
+    UseProgram(usize, String),
+    /// Start a new program and edit it.
+    NewProgram(usize),
 }
 
 struct StepCamApp {
@@ -95,6 +150,9 @@ struct StepCamApp {
     step_gcode: String,
     step_errors: Vec<String>,
     step_generated_from: Option<(StepJob, Settings)>,
+    /// Counts the programs generated (the Manual tab reads where its
+    /// programs start from the latest).
+    step_gen: u64,
     step_toolpath: toolpath::Toolpath,
     step_view: view3d::View3d,
     step_gcode_path: String,
@@ -108,9 +166,13 @@ struct StepCamApp {
     stock_raw: Option<(String, step::Model)>,
     /// What the placed stock shape was built from (path, part placement,
     /// shift), and whether that worked.
-    stock_shape_key: Option<((String, step::Placement, [f64; 3]), bool)>,
+    stock_shape_key: Option<((String, step::Placement, u64, [f64; 3]), bool)>,
+    /// Angles in the stock and origin rows' turn controls (degrees).
+    stock_turn: f64,
+    part_turn: f64,
     sim: simview::SimTab,
     help: help::Help,
+    manual: manualview::ManualTab,
 
     // nest
     nest_view: nest::NestView,
@@ -138,11 +200,14 @@ impl Default for StepCamApp {
             last_stock_top: None,
             stock_raw: None,
             stock_shape_key: None,
+            stock_turn: 90.0,
+            part_turn: 90.0,
             last_part_bottom: None,
             last_part_top: None,
             step_gcode: String::new(),
             step_errors: Vec::new(),
             step_generated_from: None,
+            step_gen: 0,
             step_toolpath: Default::default(),
             step_view: view3d::View3d::default(),
             step_gcode_path: "step.nc".into(),
@@ -152,6 +217,7 @@ impl Default for StepCamApp {
             rough_cache: None,
             sim: Default::default(),
             help: Default::default(),
+            manual: Default::default(),
             nest_view: nest::NestView::new(),
             nest_gcode: String::new(),
             nest_errors: Vec::new(),
@@ -179,7 +245,7 @@ impl StepCamApp {
             self.job.step.stock_shape = None;
             return;
         }
-        let key = (sm.path.clone(), self.job.step.placement, sm.shift);
+        let key = (sm.path.clone(), self.job.step.placement, sm.angle.to_bits(), sm.shift);
         let built = self.stock_shape_key.as_ref().is_some_and(|(k, ok)| k == &key && (!ok || self.job.step.stock_shape.is_some()));
         if built {
             return;
@@ -196,7 +262,7 @@ impl StepCamApp {
             }
         }
         let raw = &self.stock_raw.as_ref().unwrap().1;
-        match stock::StockShape::new(raw, &self.job.step.placement, sm.shift) {
+        match stock::StockShape::new(raw, &self.job.step.placement, sm.angle, sm.shift) {
             Ok(shape) => {
                 self.job.step.stock_shape = Some(std::sync::Arc::new(shape));
                 self.stock_shape_key = Some((key, true));
@@ -215,7 +281,7 @@ impl StepCamApp {
             return;
         };
         let path = path.to_string_lossy().to_string();
-        self.job.step.stock_model = stock::StockModel { path: path.clone(), shift: [0.0; 3] };
+        self.job.step.stock_model = stock::StockModel { path: path.clone(), ..Default::default() };
         self.stock_raw = None;
         self.stock_shape_key = None;
         self.sync_stock_model();
@@ -228,6 +294,10 @@ impl StepCamApp {
     /// ops that started at the old stock top start at the new one.
     fn sync_stock(&mut self) {
         self.sync_stock_model();
+        let top = self.stock_box().map(|b| b.1[2]);
+        if self.job.step.stock_top != top {
+            self.job.step.stock_top = top;
+        }
         let Some((smin, smax)) = self.stock_box() else { return };
         self.job.step.origin.resolve(smin, smax);
         let region = [smin[0], smin[1], smax[0], smax[1]];
@@ -274,7 +344,7 @@ impl StepCamApp {
                         OpKind::Pocket(p) => &mut p.start_z,
                         OpKind::Profile(p) => &mut p.start_z,
                         OpKind::Rough(r) => &mut r.start_z,
-                        OpKind::Finish(_) | OpKind::Tab(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) => continue,
+                        OpKind::Finish(_) | OpKind::Tab(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => continue,
                     };
                     if (*start - old).abs() < 1e-6 {
                         *start = smax[2];
@@ -303,7 +373,7 @@ impl StepCamApp {
                     OpKind::Tab(t) => Some(t.top()),
                     OpKind::Engrave(g) => Some(g.z),
                     OpKind::Thread(t) => Some(t.group.start_z),
-                    OpKind::Omit(_) => None,
+                    OpKind::Omit(_) | OpKind::Manual(_) => None,
                 })
                 .fold(0.0, f64::max),
         }
@@ -345,6 +415,7 @@ impl StepCamApp {
             self.step_view.needs_fit = true;
         }
         self.step_generated_from = Some((self.job.step.clone(), settings));
+        self.step_gen += 1;
         true
     }
 
@@ -523,7 +594,11 @@ impl StepCamApp {
         let Some(path) = rfd::FileDialog::new().set_title("Import STEP file").add_filter("STEP", &["step", "stp", "STEP", "STP"]).add_filter("All files", &["*"]).pick_file() else {
             return;
         };
-        let path = path.to_string_lossy().to_string();
+        self.import_step_path(path.to_string_lossy().to_string());
+    }
+
+    /// Load a STEP model as the job's part (a different file clears the ops).
+    fn import_step_path(&mut self, path: String) {
         let new_file = path != self.job.step.step_path;
         let old_placement = self.job.step.placement;
         if new_file {
@@ -773,6 +848,7 @@ impl StepCamApp {
         });
         let mut use_model = self.job.step.stock_model.is_set();
         let mut browse = false;
+        let mut turn = None;
         ui.horizontal(|ui| {
             ui.label("Stock");
             let was = use_model;
@@ -785,7 +861,12 @@ impl StepCamApp {
             } else if !use_model && was {
                 self.job.step.stock_model = Default::default();
             }
+            ui.separator();
+            turn = turn_buttons(ui, &mut self.stock_turn, "the stock");
         });
+        if let Some(d) = turn {
+            self.turn_stock(d);
+        }
         if browse {
             self.import_stock_model();
             return;
@@ -884,9 +965,54 @@ impl StepCamApp {
         });
     }
 
+    /// Turn the stock by `deg` (anticlockwise seen from above): a stock
+    /// model about its centre, a box (90° steps) about the part's centre.
+    fn turn_stock(&mut self, deg: f64) {
+        if self.job.step.stock_model.is_set() {
+            let sm = &mut self.job.step.stock_model;
+            sm.angle = (sm.angle + deg).rem_euclid(360.0);
+            if sm.angle > 180.0 + 1e-9 {
+                sm.angle -= 360.0;
+            }
+            let a = sm.angle;
+            self.set_status(format!("Stock model turned to {}°", gcode::fmt(a)), false);
+            return;
+        }
+        let q = deg / 90.0;
+        if (q - q.round()).abs() > 1e-9 {
+            self.set_status("A box stock turns in 90° steps - pick a STEP model stock to turn it by other angles", true);
+            return;
+        }
+        if q.round() as i64 % 2 != 0 {
+            let st = &mut self.job.step.stock;
+            if st.offset {
+                // the same stock box turned: its X size becomes the old Y size
+                if let Some(m) = &self.step_model {
+                    let (px, py) = (m.max[0] - m.min[0], m.max[1] - m.min[1]);
+                    (st.x, st.y) = (py + st.y - px, px + st.x - py);
+                }
+            } else {
+                (st.x, st.y) = (st.y, st.x);
+            }
+        }
+        self.set_status(format!("Stock turned {}°", gcode::fmt(deg)), false);
+    }
+
+    /// Turn the part (and its operations and stock model) by `deg`
+    /// (anticlockwise seen from above) about the G-code origin.
+    fn turn_part(&mut self, deg: f64) {
+        let p = self.job.step.origin.at;
+        let (s, c) = deg.to_radians().sin_cos();
+        let r = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+        let turned = [c * p[0] - s * p[1], s * p[0] + c * p[1]];
+        let pl = self.job.step.placement.rotated(&r).translated([p[0] - turned[0], p[1] - turned[1], 0.0]);
+        self.apply_placement(pl, &format!("Part turned {}° about the G-code origin", gcode::fmt(deg)));
+    }
+
     /// Program zero for the step milling G-code.
     fn origin_row(&mut self, ui: &mut egui::Ui) {
         let stock = self.stock_box();
+        let mut turn = None;
         let o = &mut self.job.step.origin;
         ui.horizontal(|ui| {
             ui.label("G-code origin").on_hover_text(
@@ -915,9 +1041,14 @@ impl StepCamApp {
                 }
             }
             ui.weak("right-click a face, edge or hole (or the origin marker) to set it");
+            ui.separator();
+            turn = turn_buttons(ui, &mut self.part_turn, "the part about the G-code origin");
         });
         if let Some((a, b)) = stock {
             o.resolve(a, b);
+        }
+        if let Some(d) = turn {
+            self.turn_part(d);
         }
     }
 
@@ -941,6 +1072,20 @@ impl StepCamApp {
             {
                 self.add_finish_op();
             }
+            if ui
+                .button("➕ Manual")
+                .on_hover_text("A hand-written G-code program (no model needed): pick one of the job's programs in its details, or a new one, edited on the Manual tab")
+                .clicked()
+            {
+                let first = manualview::programs(&self.job.step.ops).is_empty();
+                let m = manualview::new_program(&self.job.settings, &self.job.step.ops);
+                self.job.step.ops.push(StepOp { enabled: true, kind: OpKind::Manual(m) });
+                // the first program: straight to the editor
+                if first {
+                    self.manual.op = Some(self.job.step.ops.len() - 1);
+                    self.tab = Tab::Manual;
+                }
+            }
         });
         let s = self.step_settings();
         let ops = &mut self.job.step.ops;
@@ -954,7 +1099,8 @@ impl StepCamApp {
             .filter_map(|o| if let OpKind::Tab(t) = &o.kind { Some(t.top()) } else { None })
             .fold(f64::NEG_INFINITY, f64::max);
         let n = ops.len();
-        let finish_warn = stepmill::finish_warnings(ops);
+        let finish_warn = stepmill::op_warnings(ops, &s);
+        let progs = manualview::programs(ops);
         let mut action = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (i, op) in ops.iter_mut().enumerate() {
@@ -978,7 +1124,29 @@ impl StepCamApp {
                                 }
                             });
                         });
+                        if let OpKind::Manual(m) = &op.kind {
+                            ui.horizontal(|ui| {
+                                ui.label("Program");
+                                egui::ComboBox::from_id_salt(("manual_program", i)).selected_text(&m.name).show_ui(ui, |ui| {
+                                    for (name, at) in &progs {
+                                        let label = format!("{name}  ·  op{} {}", if at.len() == 1 { "" } else { "s" }, at.iter().map(|k| (k + 1).to_string()).collect::<Vec<_>>().join(", "));
+                                        if ui.selectable_label(*name == m.name, label).clicked() && *name != m.name {
+                                            action = Some(OpAction::UseProgram(i, name.clone()));
+                                        }
+                                    }
+                                    ui.separator();
+                                    if ui.selectable_label(false, "➕ New program…").on_hover_text("Start a new program for this op and open it on the Manual tab").clicked() {
+                                        action = Some(OpAction::NewProgram(i));
+                                    }
+                                })
+                                .response
+                                .on_hover_text("The program this op runs. Ops with the same program run the same code: editing it changes them all. A program no op runs any more is dropped.");
+                            });
+                        }
                         op_params(ui, i, &mut op.kind, &s.cutters, &s.engravers);
+                        if matches!(op.kind, OpKind::Manual(_)) && ui.button("✏ Edit on the Manual tab").clicked() {
+                            action = Some(OpAction::EditManual(i));
+                        }
                         if op.enabled {
                             for e in stepmill::validate(op, &s, tabs_top) {
                                 ui.colored_label(ui.visuals().error_fg_color, format!("✖ {e}"));
@@ -1001,7 +1169,53 @@ impl StepCamApp {
             }
             Some(OpAction::MoveUp(i)) => ops.swap(i, i - 1),
             Some(OpAction::MoveDown(i)) => ops.swap(i, i + 1),
+            Some(OpAction::EditManual(i)) => {
+                self.manual.op = Some(i);
+                self.tab = Tab::Manual;
+            }
+            Some(OpAction::UseProgram(i, name)) => manualview::use_program(ops, i, &name),
+            Some(OpAction::NewProgram(i)) => {
+                let m = manualview::new_program(&self.job.settings, ops);
+                ops[i].kind = OpKind::Manual(m);
+                self.manual.op = Some(i);
+                self.tab = Tab::Manual;
+            }
             None => {}
+        }
+    }
+
+    /// The saved app defaults (Tools & Settings, Save as app defaults) for
+    /// a new job, and the origin modes they give.
+    fn apply_app_defaults(&mut self) {
+        let mut s = self.job.settings.clone();
+        if let Some(p) = app_defaults_path() {
+            match std::fs::read_to_string(&p).map(|j| serde_json::from_str::<Settings>(&j)) {
+                Ok(Ok(saved)) => s = saved,
+                Ok(Err(e)) => self.set_status(format!("Could not read the app defaults {}: {e}", p.display()), true),
+                Err(_) => {} // none saved
+            }
+        }
+        self.apply_app_defaults_from(s);
+    }
+
+    fn apply_app_defaults_from(&mut self, s: Settings) {
+        self.job.settings = s;
+        self.job.normalize();
+        self.job.step.origin.xy = self.job.settings.origin_xy;
+        self.job.step.origin.z = self.job.settings.origin_z;
+    }
+
+    fn save_app_defaults(&mut self) {
+        let Some(p) = app_defaults_path() else {
+            self.set_status("Could not find a folder for the app defaults (no HOME / APPDATA)", true);
+            return;
+        };
+        let res = serde_json::to_string_pretty(&self.job.settings)
+            .map_err(|e| e.to_string())
+            .and_then(|j| p.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(|e| e.to_string()).and_then(|_| std::fs::write(&p, j).map_err(|e| e.to_string())));
+        match res {
+            Ok(()) => self.set_status(format!("Saved the app defaults to {} - the app starts with them", p.display()), false),
+            Err(e) => self.set_status(format!("Could not save the app defaults: {e}"), true),
         }
     }
 
@@ -1032,7 +1246,7 @@ impl StepCamApp {
     }
 
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
-        let mut action: Option<bool> = None;
+        let mut action: Option<u8> = None;
         let s = &mut self.job.settings;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.heading("Machining settings");
@@ -1073,6 +1287,25 @@ impl StepCamApp {
                     }
                 });
                 ui.end_row();
+                ui.label("G-code origin (new jobs)");
+                ui.horizontal(|ui| {
+                    ui.label("XY");
+                    egui::ComboBox::from_id_salt("default_origin_xy").selected_text(s.origin_xy.name()).show_ui(ui, |ui| {
+                        for m in OriginXY::ALL.into_iter().filter(|m| *m != OriginXY::Custom) {
+                            ui.selectable_value(&mut s.origin_xy, m, m.name());
+                        }
+                    });
+                    ui.label("Z");
+                    egui::ComboBox::from_id_salt("default_origin_z").selected_text(s.origin_z.name()).show_ui(ui, |ui| {
+                        for m in OriginZ::ALL.into_iter().filter(|m| *m != OriginZ::Custom) {
+                            ui.selectable_value(&mut s.origin_z, m, m.name());
+                        }
+                    });
+                });
+                ui.end_row();
+                row(ui, "Mill tab height (new tabs)", &mut s.tab_height, 0.1, " mm");
+                row(ui, "Mill tab width (new tabs)", &mut s.tab_width, 0.1, " mm");
+                overcut_num(ui, "Overcut Z (new rough / profile)", &mut s.overcut, "Z offset below Bottom Z given to new Rough and Profile ops: -0.5 cuts 0.5 mm below");
             });
             for is in gcode::validate_settings(s) {
                 ui.colored_label(ui.visuals().error_fg_color, format!("✖ {}", is.msg));
@@ -1181,10 +1414,13 @@ impl StepCamApp {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("💾 Save settings…").on_hover_text("Save the machining settings and tool tables as JSON").clicked() {
-                    action = Some(true);
+                    action = Some(0);
                 }
                 if ui.button("📂 Load settings…").on_hover_text("Load machining settings and tool tables from JSON").clicked() {
-                    action = Some(false);
+                    action = Some(1);
+                }
+                if ui.button("⭐ Save as app defaults").on_hover_text(format!("The app starts with these settings (and the tool tables){}", app_defaults_path().map(|p| format!(" - saved to {}", p.display())).unwrap_or_default())).clicked() {
+                    action = Some(2);
                 }
                 if ui.button("Reset all settings to defaults").clicked() {
                     *s = model::Settings::default();
@@ -1192,8 +1428,9 @@ impl StepCamApp {
             });
         });
         match action {
-            Some(true) => self.save_settings(),
-            Some(false) => self.load_settings(),
+            Some(0) => self.save_settings(),
+            Some(1) => self.load_settings(),
+            Some(_) => self.save_app_defaults(),
             None => {}
         }
     }
@@ -1213,6 +1450,7 @@ impl eframe::App for StepCamApp {
                 ui.heading("stepCAM");
                 ui.separator();
                 ui.selectable_value(&mut self.tab, Tab::StepMilling, "Step Milling");
+                ui.selectable_value(&mut self.tab, Tab::Manual, "Manual");
                 ui.selectable_value(&mut self.tab, Tab::Nest, "Nest");
                 ui.selectable_value(&mut self.tab, Tab::Simulator, "Simulator");
                 ui.selectable_value(&mut self.tab, Tab::Settings, "Tools & Settings");
@@ -1220,6 +1458,7 @@ impl eframe::App for StepCamApp {
                     if ui.button("❓ Help").on_hover_text("User guide for this tab (F1)").clicked() {
                         self.help.open_at(match self.tab {
                             Tab::StepMilling => "Step Milling tab",
+                            Tab::Manual => "Manual tab",
                             Tab::Nest => "Nest tab",
                             Tab::Simulator => "Simulator tab",
                             Tab::Settings => "Tools & Settings tab",
@@ -1232,10 +1471,11 @@ impl eframe::App for StepCamApp {
             ui.add_space(4.0);
         });
 
+        // (the Manual tab is its own code)
         egui::SidePanel::right("gcode")
             .resizable(true)
             .default_width(380.0)
-            .show(ctx, |ui| {
+            .show_animated(ctx, self.tab != Tab::Manual, |ui| {
                 if self.tab == Tab::Simulator {
                     self.sim.code_panel(ui);
                     return;
@@ -1281,6 +1521,24 @@ impl eframe::App for StepCamApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::StepMilling => self.step_milling_tab(ui),
+            Tab::Manual => {
+                // program coordinates: the model and stock less the origin
+                let o = self.job.step.origin.at;
+                let less = |p: [f64; 3]| [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+                let stock = self.stock_box().map(|(a, b)| (less(a), less(b)));
+                let inp = manualview::Inputs {
+                    settings: &self.job.settings,
+                    stock,
+                    model: self.step_model.as_ref().map(|m| (m, o)),
+                    gcode: if self.step_errors.is_empty() { &self.step_gcode } else { "" },
+                    gen: self.step_gen,
+                    default_start: stepmill::manual_default_start(&self.job.step, &self.job.settings, o),
+                };
+                if let Some((msg, err)) = self.manual.ui(ui, &mut self.job.step.ops, &inp) {
+                    self.status = msg;
+                    self.status_is_error = err;
+                }
+            }
             Tab::Nest => self.nest_tab(ui),
             Tab::Simulator => {
                 // the nest's program when simulating it (or to offer it)
@@ -1636,6 +1894,7 @@ fn refresh_ops(ops: &mut [StepOp], model: &step::Model, old: &step::Placement, n
                 None => ok = false,
             },
             OpKind::Rough(_) | OpKind::Finish(_) => {} // re-synced from the model every frame
+            OpKind::Manual(_) => {} // in program coordinates
             // typed locations (no model holes): left as they are
             OpKind::Thread(t) if t.faces.is_empty() => {}
             OpKind::Thread(t) => {
@@ -1734,7 +1993,7 @@ fn edge_pocket(model: &step::Model, edge: usize, stock_top: f64) -> Result<Pocke
 }
 
 /// Profile along the level edge loop / chain through `edge`.
-fn edge_profile(model: &step::Model, edge: usize, stock_top: f64) -> Result<ProfileOp, String> {
+fn edge_profile(model: &step::Model, edge: usize, stock_top: f64, settings: &Settings) -> Result<ProfileOp, String> {
     let (chain, closed) = model.edge_chain(edge);
     let Some((path, z)) = chain_outline(model, &chain) else { return Err("Edges must be level (constant Z)".into()) };
     let (bottom, start) = edge_depths(model, &chain, z);
@@ -1746,13 +2005,35 @@ fn edge_profile(model: &step::Model, edge: usize, stock_top: f64) -> Result<Prof
         z: bottom,
         start_z: from_top(model, stock_top, start),
         edges: chain,
+        overcut_z: settings.overcut,
         ..Default::default()
     })
 }
 
+/// ⟲ [angle] ⟳ : Some(+angle) to turn `what` left (anticlockwise seen from
+/// above), Some(-angle) to turn it right.
+fn turn_buttons(ui: &mut egui::Ui, angle: &mut f64, what: &str) -> Option<f64> {
+    let mut out = None;
+    if ui.button("⟲").on_hover_text(format!("Turn {what} left (anticlockwise, seen from above)")).clicked() {
+        out = Some(*angle);
+    }
+    ui.add(egui::DragValue::new(angle).range(0.0..=360.0).speed(1.0).max_decimals(3).suffix("°")).on_hover_text("Angle the turn buttons turn by");
+    if ui.button("⟳").on_hover_text(format!("Turn {what} right (clockwise, seen from above)")).clicked() {
+        out = Some(-*angle);
+    }
+    out
+}
+
+/// Where the app defaults are kept: the user's config folder.
+fn app_defaults_path() -> Option<std::path::PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    let dir = if cfg!(windows) { env("APPDATA") } else { env("XDG_CONFIG_HOME").or_else(|| env("HOME").map(|h| h.join(".config"))) };
+    dir.map(|d| d.join("stepcam").join("settings.json"))
+}
+
 /// Mill tab on `edge` at `point`, `angle` = edge tangent in XY (radians).
-fn mill_tab(model: &step::Model, edge: usize, point: [f64; 3], angle: f64) -> MillTab {
-    MillTab { center: point, angle, edges: model.edge_chain(edge).0, ..Default::default() }
+fn mill_tab(model: &step::Model, edge: usize, point: [f64; 3], angle: f64, settings: &Settings) -> MillTab {
+    MillTab { center: point, angle, edges: model.edge_chain(edge).0, z_height: settings.tab_height, width: settings.tab_width, ..Default::default() }
 }
 
 /// Holes for "Add to thread milling" on cylinder face `fi` (plus the
@@ -1801,6 +2082,7 @@ fn rough_op(model: &step::Model, stock: ([f64; 3], [f64; 3]), settings: &Setting
         faces: stepmill::rough_faces(model),
         strategy: settings.rough_strategy,
         facing: settings.face_pattern,
+        overcut_z: settings.overcut,
         ..Default::default()
     };
     // (the strategy's own default stepover)
@@ -1817,6 +2099,7 @@ fn rough_op(model: &step::Model, stock: ([f64; 3], [f64; 3]), settings: &Setting
 /// Finishing of the part's walls from the part top down, in fine steps.
 fn finish_op(model: &step::Model, stock: ([f64; 3], [f64; 3]), settings: &Settings) -> RoughOp {
     let mut op = rough_op(model, stock, settings);
+    op.overcut_z = 0.0;
     op.start_z = model.max[2];
     op.layer_height = stepmill::FINISH_STEP;
     op.allowance = 0.0;
@@ -2056,13 +2339,13 @@ fn context_menu(
                 .on_disabled_hover_text("Edges must be level (constant Z)")
                 .clicked()
             {
-                if let Ok(p) = edge_profile(model, *edge, stock_top) {
+                if let Ok(p) = edge_profile(model, *edge, stock_top, settings) {
                     ops.push(StepOp { enabled: true, kind: OpKind::Profile(p) });
                 }
                 ui.close_menu();
             }
             if ui.button("Add mill tab").on_hover_text("Rectangular tab extruded up from the edge at the clicked point; the cutter lifts over it").clicked() {
-                ops.push(StepOp { enabled: true, kind: OpKind::Tab(mill_tab(model, *edge, *point, *angle)) });
+                ops.push(StepOp { enabled: true, kind: OpKind::Tab(mill_tab(model, *edge, *point, *angle, settings)) });
                 ui.close_menu();
             }
             // program zero from a straight edge along an axis
@@ -2147,6 +2430,16 @@ fn num(ui: &mut egui::Ui, label: &str, v: &mut f64, speed: f64, suffix: &str, ho
         r.on_hover_text(hover);
     }
     ui.end_row();
+}
+
+/// An overcut (stored as a depth below the bottom, >= 0) shown and edited
+/// as a Z offset: -0.5 = 0.5 mm below.
+fn overcut_num(ui: &mut egui::Ui, label: &str, depth: &mut f64, hover: &str) {
+    let mut v = -*depth;
+    ui.label(label);
+    ui.add(egui::DragValue::new(&mut v).speed(0.05).range(f64::NEG_INFINITY..=0.0).max_decimals(3).suffix(" mm")).on_hover_text(hover);
+    ui.end_row();
+    *depth = -v;
 }
 
 fn cutter_combo(ui: &mut egui::Ui, i: usize, c: &mut Cutter, cutters: &[Cutter]) {
@@ -2282,6 +2575,7 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             num(ui, "Start Z", &mut p.start_z, 0.1, " mm", "Top of the material");
             num(ui, "Depth per pass", &mut p.depth_per_pass, 0.05, " mm", "");
             num(ui, "Bottom Z", &mut p.z, 0.1, " mm", "Final depth");
+            overcut_num(ui, "Overcut Z", &mut p.overcut_z, "Z offset of the last pass from Bottom Z: -0.5 cuts 0.5 mm below it (e.g. to cut through the part)");
             ui.label("Edges");
             ui.label(format!("{} {} at Z{}", p.edges.len(), if p.closed { "(closed loop)" } else { "(open chain)" }, gcode::fmt(p.edge_z)));
             ui.end_row();
@@ -2361,7 +2655,7 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             num(ui, "Ramp angle", &mut r.ramp_angle, 0.1, "°", "Helix / zigzag entry angle");
             num(ui, "Start Z", &mut r.start_z, 0.1, " mm", "Top of the stock");
             num(ui, "Bottom Z", &mut r.bottom_z, 0.1, " mm", "Where roughing stops (default: part bottom)");
-            num(ui, "Overcut Z", &mut r.overcut_z, 0.05, " mm", "Keep going this far below Bottom Z (e.g. to cut through the part)");
+            overcut_num(ui, "Overcut Z", &mut r.overcut_z, "Z offset of the last layer from Bottom Z: -0.5 cuts 0.5 mm below it (e.g. to cut through the part)");
             ui.label("Layers");
             ui.label(format!("{}", stepmill::rough_levels(r).len()));
             ui.end_row();
@@ -2514,11 +2808,37 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             num(ui, "Direction", &mut deg, 0.5, "°", "Tangent of the edge at the clicked point");
             t.angle = deg.to_radians();
         }
+        OpKind::Manual(m) => {
+            let flat = m.flat();
+            let tools: std::collections::BTreeSet<u32> = manual::analyze(&flat.lines, &Settings::default(), None, [0.0; 3]).tool.into_iter().flatten().collect();
+            ui.label("Code");
+            ui.label(format!(
+                "{} lines{}",
+                flat.lines.len(),
+                if tools.is_empty() { String::new() } else { format!(", tools {}", tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(" ")) }
+            ));
+            ui.end_row();
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn command_line_model_switch() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let step = "testdata/b.step";
+        let full = std::fs::canonicalize(step).unwrap().to_string_lossy().into_owned();
+        assert_eq!(a(&["-model", step]), Ok((None, Some(full.clone()))));
+        assert_eq!(a(&["j.json", "--model", step]), Ok((Some("j.json".into()), Some(full.clone()))));
+        assert_eq!(a(&[&format!("-model={step}")]), Ok((None, Some(full.clone()))));
+        assert_eq!(a(&[step]), Ok((None, Some(full))));
+        assert_eq!(a(&["j.json"]), Ok((Some("j.json".into()), None)));
+        assert!(a(&["-model"]).unwrap_err().contains("needs"));
+        assert!(a(&["-model", "nope.step"]).unwrap_err().contains("no STEP file"));
+        assert!(a(&["-x"]).is_err());
+    }
+
     use super::*;
     use std::f64::consts::FRAC_PI_2;
 
@@ -2529,13 +2849,21 @@ mod tests {
         let top = m.faces.iter().position(|f| f.is_up_horizontal() && f.z().abs() < 1e-6).unwrap();
         let s = Settings::default();
         let (r, f) = (rough_op(&m, stock, &s), face_op(&m, top, 1.0, &s));
-        assert_eq!((r.strategy, r.stepover_pct, r.facing, f.pattern), (Strategy::Standard, 40.0, stepmill::FacingPattern::Unidirectional, stepmill::FacingPattern::Unidirectional));
+        assert_eq!((r.strategy, r.stepover_pct, r.facing, f.pattern), (Strategy::Standard, 40.0, stepmill::FacingPattern::Zigzag, stepmill::FacingPattern::Zigzag));
+        let t = mill_tab(&m, 0, [0.0; 3], 0.0, &s);
+        assert_eq!((t.z_height, t.width), (1.0, 1.5));
+        assert_eq!((s.origin_xy, s.origin_z), (OriginXY::BottomLeft, OriginZ::StockTop));
+        // overcut 0.5 below the bottom on new Rough and Profile ops, not Finish
+        assert_eq!((r.overcut_z, r.final_z()), (0.5, m.min[2] - 0.5));
+        assert_eq!(finish_op(&m, stock, &s).overcut_z, 0.0);
+        let e = (0..m.edges.len()).find_map(|e| edge_profile(&m, e, stock.1[2], &s).ok()).unwrap();
+        assert_eq!((e.overcut_z, e.final_z()), (0.5, e.z - 0.5));
         let s = Settings { rough_strategy: Strategy::Adaptive, face_pattern: stepmill::FacingPattern::Spiral, ..Default::default() };
         let (r, f) = (rough_op(&m, stock, &s), face_op(&m, top, 1.0, &s));
         assert_eq!((r.strategy, r.stepover_pct, r.facing, f.pattern), (Strategy::Adaptive, 20.0, stepmill::FacingPattern::Spiral, stepmill::FacingPattern::Spiral));
         // older settings files without them
         let old: Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!((old.rough_strategy, old.face_pattern), (Strategy::Standard, stepmill::FacingPattern::Unidirectional));
+        assert_eq!((old.rough_strategy, old.face_pattern, old.tab_width), (Strategy::Standard, stepmill::FacingPattern::Zigzag, 1.5));
     }
 
     fn block() -> step::Model {
@@ -2913,7 +3241,7 @@ mod stock_model_tests {
         app.add_rough_op();
         app.regenerate_step_if_changed();
         // the part's own file as the stock, 2 mm up
-        app.job.step.stock_model = stock::StockModel { path: "testdata/pocket_block.step".into(), shift: [0.0, 0.0, 2.0] };
+        app.job.step.stock_model = stock::StockModel { path: "testdata/pocket_block.step".into(), shift: [0.0, 0.0, 2.0], ..Default::default() };
         app.regenerate_step_if_changed();
         let s = app.job.step.stock_shape.clone().expect("loaded");
         assert_eq!(app.stock_box(), Some((s.min, s.max)));
@@ -2934,5 +3262,87 @@ mod stock_model_tests {
         app.job.step.stock_model = Default::default();
         app.regenerate_step_if_changed();
         assert_eq!(app.stock_box(), Some(app.job.step.stock.bounds(app.step_model.as_ref().unwrap().min, app.step_model.as_ref().unwrap().max)));
+    }
+}
+
+#[cfg(test)]
+mod turn_and_warning_tests {
+    use super::*;
+
+    fn app() -> StepCamApp {
+        let mut app = StepCamApp::default();
+        let m = step::parse_model(include_str!("../testdata/pocket_block.step")).unwrap();
+        app.step_model = Some(m.clone());
+        app.step_raw = Some(m);
+        app.apply_app_defaults_from(Settings::default());
+        app
+    }
+
+    #[test]
+    fn new_jobs_take_the_origin_defaults() {
+        let mut app = app();
+        app.add_rough_op();
+        app.regenerate_step_if_changed();
+        let (lo, hi) = app.stock_box().unwrap();
+        assert_eq!((app.job.step.origin.xy, app.job.step.origin.z), (OriginXY::BottomLeft, OriginZ::StockTop));
+        assert_eq!(app.job.step.origin.at, [lo[0], lo[1], hi[2]]);
+    }
+
+    #[test]
+    fn turning_the_part_about_the_origin() {
+        let mut app = app();
+        app.job.step.origin.set(Some(10.0), Some(5.0), None);
+        let before = app.step_model.as_ref().unwrap().clone();
+        app.turn_part(90.0);
+        let after = app.step_model.as_ref().unwrap();
+        // 60 x 40 turned to 40 x 60, the origin point where it was
+        let w = |m: &step::Model, k: usize| m.max[k] - m.min[k];
+        assert!((w(after, 0) - w(&before, 1)).abs() < 1e-6 && (w(after, 1) - w(&before, 0)).abs() < 1e-6);
+        let pl = app.job.step.placement;
+        let p = pl.point([10.0, 5.0, 0.0]);
+        assert!((p[0] - 10.0).abs() < 1e-9 && (p[1] - 5.0).abs() < 1e-9, "{p:?}");
+        // (0, 0) goes to (10 + 5, 5 - 10): anticlockwise about (10, 5)
+        let q = pl.point([0.0, 0.0, 0.0]);
+        assert!((q[0] - 15.0).abs() < 1e-9 && (q[1] + 5.0).abs() < 1e-9, "{q:?}");
+        app.turn_part(-90.0);
+        assert!(app.job.step.placement.point([0.0, 0.0, 0.0]).iter().all(|v| v.abs() < 1e-9));
+    }
+
+    #[test]
+    fn turning_the_stock() {
+        let mut app = app();
+        // offset box: the same block turned
+        app.job.step.stock = stepmill::Stock { x: 4.0, y: 2.0, z: 1.0, offset: true, ..Default::default() };
+        let (a, b) = app.stock_box().unwrap();
+        app.turn_stock(-90.0);
+        let (c, d) = app.stock_box().unwrap();
+        assert!(((d[0] - c[0]) - (b[1] - a[1])).abs() < 1e-9 && ((d[1] - c[1]) - (b[0] - a[0])).abs() < 1e-9);
+        app.turn_stock(45.0);
+        assert!(app.status_is_error, "a box only turns in 90° steps");
+        app.job.step.stock_model.path = "testdata/pocket_block.step".into();
+        app.turn_stock(90.0);
+        app.turn_stock(135.0);
+        assert_eq!(app.job.step.stock_model.angle, -135.0);
+        app.regenerate_step_if_changed();
+        assert!(app.job.step.stock_shape.is_some());
+    }
+
+    #[test]
+    fn roughing_without_tabs_or_inside_only_warns() {
+        let mut app = app();
+        app.add_rough_op();
+        let warn = |app: &StepCamApp| stepmill::op_warnings(&app.job.step.ops, &app.job.settings).iter().any(|(_, w)| w.contains("no mill tabs"));
+        assert!(warn(&app));
+        if let OpKind::Rough(r) = &mut app.job.step.ops[0].kind {
+            r.inside_only = true;
+        }
+        assert!(!warn(&app));
+        if let OpKind::Rough(r) = &mut app.job.step.ops[0].kind {
+            r.inside_only = false;
+        }
+        let m = app.step_model.clone().unwrap();
+        let e = m.edges.iter().position(|e| !e.faces.is_empty()).unwrap();
+        app.job.step.ops.push(StepOp { enabled: true, kind: OpKind::Tab(mill_tab(&m, e, m.edges[e].pts[0], 0.0, &app.job.settings)) });
+        assert!(!warn(&app));
     }
 }

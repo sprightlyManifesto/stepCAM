@@ -164,7 +164,9 @@ impl Program {
         let mut tool: Option<usize> = None;
         let mut pending: u32 = 0;
         let mut t = 0.0;
-        let mut warned_incremental = false;
+        let mut warned_inch = false;
+        let mut abs = true;
+        let mut plane = 17u8;
 
         for (ln, raw) in code.lines().enumerate() {
             let mut line = String::with_capacity(raw.len());
@@ -179,7 +181,7 @@ impl Program {
                 }
             }
             let mut target: [Option<f64>; 3] = [None; 3];
-            let (mut i, mut j) = (0.0, 0.0);
+            let mut off = [0.0; 3];
             let mut change = false;
             for word in line.split_whitespace() {
                 let mut ch = word.chars();
@@ -191,9 +193,12 @@ impl Program {
                         if (val - g as f64).abs() < 1e-6 {
                             match g {
                                 0..=3 => motion = g as u8,
-                                20 | 91 if !warned_incremental => {
-                                    warned_incremental = true;
-                                    p.warnings.push(format!("line {}: G{g} (inch / incremental) is not simulated", ln + 1));
+                                17..=19 => plane = g as u8,
+                                90 => abs = true,
+                                91 => abs = false,
+                                20 if !warned_inch => {
+                                    warned_inch = true;
+                                    p.warnings.push(format!("line {}: G20 (inch) is not simulated", ln + 1));
                                 }
                                 _ => {}
                             }
@@ -202,8 +207,9 @@ impl Program {
                     'X' => target[0] = Some(val),
                     'Y' => target[1] = Some(val),
                     'Z' => target[2] = Some(val),
-                    'I' => i = val,
-                    'J' => j = val,
+                    'I' => off[0] = val,
+                    'J' => off[1] = val,
+                    'K' => off[2] = val,
                     'F' => feed = val,
                     'T' => pending = val.max(0.0) as u32,
                     'M' if val.round() as i64 == 6 => change = true,
@@ -227,37 +233,13 @@ impl Program {
             if target.iter().all(|t| t.is_none()) {
                 continue;
             }
-            let end = [target[0].or(pos[0]), target[1].or(pos[1]), target[2].or(pos[2])];
+            let end = crate::manual::resolve(abs, pos, target);
             if let (Some(sx), Some(sy), Some(sz)) = (pos[0], pos[1], pos[2]) {
                 let start = [sx, sy, sz];
                 let e = [end[0].unwrap_or(sx), end[1].unwrap_or(sy), end[2].unwrap_or(sz)];
                 let mut pts = vec![start];
                 if motion == 2 || motion == 3 {
-                    let c = [start[0] + i, start[1] + j];
-                    let r0 = (start[0] - c[0]).hypot(start[1] - c[1]);
-                    let r1 = (e[0] - c[0]).hypot(e[1] - c[1]);
-                    let a0 = (start[1] - c[1]).atan2(start[0] - c[0]);
-                    let a1 = (e[1] - c[1]).atan2(e[0] - c[0]);
-                    let tau = std::f64::consts::TAU;
-                    let mut sweep = a1 - a0;
-                    if motion == 3 {
-                        while sweep <= 1e-9 {
-                            sweep += tau;
-                        }
-                    } else {
-                        while sweep >= -1e-9 {
-                            sweep -= tau;
-                        }
-                    }
-                    let r = r0.max(r1).max(1e-6);
-                    let step = if ARC_TOL >= r { ARC_MAX_STEP } else { (2.0 * (1.0 - ARC_TOL / r).acos()).min(ARC_MAX_STEP) };
-                    let n = (sweep.abs() / step).ceil().max(1.0) as usize;
-                    for k in 1..=n {
-                        let f = k as f64 / n as f64;
-                        let a = a0 + sweep * f;
-                        let rr = r0 + (r1 - r0) * f;
-                        pts.push(if k == n { e } else { [c[0] + rr * a.cos(), c[1] + rr * a.sin(), start[2] + (e[2] - start[2]) * f] });
-                    }
+                    pts.extend(crate::gcode::arc_points(motion == 2, plane, start, e, off, |r| if ARC_TOL >= r { ARC_MAX_STEP } else { (2.0 * (1.0 - ARC_TOL / r).acos()).min(ARC_MAX_STEP) }));
                 } else {
                     pts.push(e);
                 }
