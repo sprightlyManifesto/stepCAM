@@ -325,6 +325,16 @@ Right-click an edge and choose **Add mill tab**. This adds a rectangular tab sta
 - **Across the edge:** the depth.
 - **Z height:** how far the tab stands up from the edge.
 
+A **level cylinder** (its axis normal to Z, such as a round bar lying down) can have tabs too: right-click its curved surface and choose **Add mill tab**. The tab is centred on the cylinder's centre line height, and sticks out from the cylinder's outside on the clicked side, at the clicked place along it, running along the cylinder. Holes don't get this option.
+
+**Position** in a tab's details sets its height:
+
+- **At the edge** (edge tabs) or **Cylinder centre line** (cylinder tabs): where it was put.
+- **Part centre line:** centred half way up the part.
+- **Part base:** standing up from the bottom of the part.
+
+The tab's Z range is shown under it. It follows the part when the part moves.
+
 New tabs are 1 mm high and 1.5 mm wide (along the edge), set by **Mill tab height / width (new tabs)** on the Tools & Settings tab.
 
 Every cut lifts over the tab, allowing for the cutter radius, so the part stays attached to the stock. Tabs are drawn as green boxes.
@@ -536,7 +546,7 @@ Each method takes a selection: a selector string applied to the part (such as `"
 - `job.thread(holes, **params)`: the selected cylindrical holes, as **Add to thread milling**.
 - `job.thread_alike(hole, **params)`: every hole like the selected one, as **Thread mill all alike holes**.
 - `job.omit(faces)`: **Omit area** for each selected face. The ops added after it treat those areas as filled in.
-- `job.tabs(edges, at=0.5, **params)`: a mill tab on each selected edge, at the fraction `at` along it. Give a list, such as `at=(0.25, 0.75)`, for several tabs per edge.
+- `job.tabs(edges, at=0.5, **params)`: a mill tab on each selected edge, at the fraction `at` along it. Give a list, such as `at=(0.25, 0.75)`, for several tabs per edge. `position="edge"` (the default), `"centre"` or `"base"` sets its height, as **Position** does.
 
 Every method also takes `enabled=False`, which adds the operation switched off.
 

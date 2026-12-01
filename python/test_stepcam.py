@@ -92,6 +92,14 @@ class StepCamTests(unittest.TestCase):
         for t in tabs:
             self.assertAlmostEqual(t["center"][1], 15.0)
             self.assertAlmostEqual(t["width"], 6.0)
+        # centred half way up the part
+        job = Job(part)
+        job.profile("<Z", side="outside")
+        job.tabs(part.faces("<Z").edges(">Y"), height=1, position="centre")
+        res = job.generate(str(self.out / "tc.nc"))
+        tab = [o["kind"]["Tab"] for o in json.loads(Path(res.job_path).read_text())["step"]["ops"] if "Tab" in o["kind"]][0]
+        self.assertAlmostEqual(tab["center"][2], 2.0)
+        self.assertEqual(tab["z_at"], "PartCentre")
 
     def test_origin_presets_and_custom(self):
         part = cq.Workplane().rect(40, 30).extrude(5)

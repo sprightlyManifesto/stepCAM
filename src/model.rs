@@ -521,6 +521,12 @@ impl Job {
     pub fn normalize(&mut self) {
         self.settings.normalize();
         self.sync_cutters();
+        // mill tabs from older jobs: at their Z as it is
+        for op in &mut self.step.ops {
+            if let crate::stepmill::OpKind::Tab(t) = &mut op.kind {
+                t.place_z(None);
+            }
+        }
     }
 
     /// Copy the tool-table data into every group / operation that uses each

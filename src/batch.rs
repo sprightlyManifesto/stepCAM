@@ -228,6 +228,11 @@ fn run(spec: &Spec) -> (Value, i32) {
     if !errors.is_empty() {
         return fail(errors);
     }
+    for op in &mut job.ops {
+        if let OpKind::Tab(t) = &mut op.kind {
+            t.place_z(Some((model.min[2], model.max[2])));
+        }
+    }
 
     for (k, w) in stepmill::op_warnings(&job.ops, &settings) {
         warnings.push(format!("operation {} ({}): {w}", k + 1, job.ops[k].label()));
@@ -699,7 +704,19 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
             if tool.is_some() {
                 return Err("mill tabs have no tool".into());
             }
-            OpKind::Tab(merge(&o, &p, "tab")?)
+            // position: "edge" (as put), "centre" (part centre line), "base"
+            let mut p = p.clone();
+            let pos = p.remove("position");
+            let mut t: stepmill::MillTab = merge(&o, &p, "tab")?;
+            if let Some(v) = pos {
+                t.z_at = match v.as_str().map(|s| s.to_lowercase()).as_deref() {
+                    Some("edge") => t.own_z,
+                    Some("centre" | "center") => stepmill::TabZ::PartCentre,
+                    Some("base") => stepmill::TabZ::PartBase,
+                    _ => return Err(format!("tab position must be \"edge\", \"centre\" or \"base\", not {v}")),
+                };
+            }
+            OpKind::Tab(t)
         }
         OpKind::Omit(_) => return Err("omit takes no parameters".into()),
     })

@@ -432,6 +432,7 @@ impl ProfileOp {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MillTab {
+    /// Middle of the tab in XY; Z: its bottom (set from `z_at`).
     pub center: P3,
     /// Tangent direction in XY (radians).
     pub angle: f64,
@@ -439,15 +440,69 @@ pub struct MillTab {
     pub width: f64,
     pub depth: f64,
     pub edges: Vec<usize>,
+    /// Where the tab is in Z, and where it was put when it was added (the
+    /// edge, or a cylinder's centre line).
+    pub z_at: TabZ,
+    pub own_z: TabZ,
+}
+
+/// A mill tab's height.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TabZ {
+    /// Up from Z (an edge it was put on; NaN: the tab's Z as it is).
+    Bottom(f64),
+    /// Centred on Z (a cylinder's centre line).
+    Line(f64),
+    /// Centred on the part's centre line (half way up it).
+    PartCentre,
+    /// Up from the part's base.
+    PartBase,
+}
+
+impl TabZ {
+    pub fn label(&self) -> String {
+        match *self {
+            TabZ::Bottom(z) => format!("At the edge (up from Z{})", fmt(z)),
+            TabZ::Line(z) => format!("Cylinder centre line (Z{})", fmt(z)),
+            TabZ::PartCentre => "Part centre line".into(),
+            TabZ::PartBase => "Part base".into(),
+        }
+    }
 }
 
 impl Default for MillTab {
     fn default() -> Self {
-        MillTab { center: [0.0; 3], angle: 0.0, z_height: 1.0, width: 1.5, depth: 3.0, edges: vec![] }
+        MillTab { center: [0.0; 3], angle: 0.0, z_height: 1.0, width: 1.5, depth: 3.0, edges: vec![], z_at: TabZ::Bottom(f64::NAN), own_z: TabZ::Bottom(f64::NAN) }
     }
 }
 
 impl MillTab {
+    /// Set the tab's Z from where it goes, for a part from Z`lo` to Z`hi`
+    /// (None: no part, a part's centre or base leave it as it is).
+    pub fn place_z(&mut self, part: Option<(f64, f64)>) {
+        for z in [&mut self.z_at, &mut self.own_z] {
+            if let TabZ::Bottom(b) = z {
+                if b.is_nan() {
+                    *b = self.center[2];
+                }
+            }
+        }
+        let h = self.z_height;
+        self.center[2] = match (self.z_at, part) {
+            (TabZ::Bottom(z), _) => z,
+            (TabZ::Line(z), _) => z - h / 2.0,
+            (TabZ::PartCentre, Some((lo, hi))) => (lo + hi) / 2.0 - h / 2.0,
+            (TabZ::PartBase, Some((lo, _))) => lo,
+            (_, None) => self.center[2],
+        };
+    }
+
+    /// The heights the tab can be at: where it was put, the part's centre
+    /// line and base.
+    pub fn z_choices(&self) -> [TabZ; 3] {
+        [self.own_z, TabZ::PartCentre, TabZ::PartBase]
+    }
+
     pub fn top(&self) -> f64 {
         self.center[2] + self.z_height
     }
@@ -763,7 +818,7 @@ impl StepOp {
                     Strategy::Mixed => "mixed",
                 }
             ),
-            OpKind::Tab(t) => format!("Mill tab at X{} Y{} Z{}", fmt(t.center[0]), fmt(t.center[1]), fmt(t.center[2])),
+            OpKind::Tab(t) => format!("Mill tab at X{} Y{} Z{} to Z{}", fmt(t.center[0]), fmt(t.center[1]), fmt(t.center[2]), fmt(t.top())),
             OpKind::Omit(m) => format!("Omit {} area{}", m.fills.len(), if m.fills.len() == 1 { "" } else { "s" }),
             OpKind::Profile(p) => format!("Profile {} to Z{}", p.side.name(), fmt(p.final_z())),
             OpKind::Rough(r) => format!("Rough to Z{} ({} mm layers)", fmt(r.final_z()), fmt(r.layer_height)),
@@ -4144,7 +4199,7 @@ mod tests {
     #[test]
     fn tabs_are_lifted_over() {
         let mut job = pocket(Strategy::Standard, Entry::Plunge);
-        let tab = MillTab { center: [30.0, 10.0, -4.0], angle: 0.0, z_height: 2.0, width: 4.0, depth: 2.0, edges: vec![] };
+        let tab = MillTab { center: [30.0, 10.0, -4.0], angle: 0.0, z_height: 2.0, width: 4.0, depth: 2.0, edges: vec![], ..Default::default() };
         job.ops.push(StepOp { enabled: true, kind: OpKind::Tab(tab) });
         let code = generate(&job, &Settings::default()).unwrap();
         let pts = feed_points(&code);

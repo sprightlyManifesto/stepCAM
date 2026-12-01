@@ -415,8 +415,10 @@ class Job:
         """Mill tabs on each selected edge, at fraction(s) `at` along it
         (0.5 = the middle; e.g. at=(0.25, 0.75) for two per edge).
 
-        width (along the edge), depth (across it), height (up from the edge).
-        Every cut lifts over the tabs.
+        width (along the edge), depth (across it), height (up from the edge),
+        position: "edge" (the default), "centre" (centred half way up the
+        part) or "base" (up from the part's bottom). Every cut lifts over
+        the tabs.
         """
         es = self._edges(edges, faces_ok=False)
         return self._add("tab", [p for e in es for p in _edge_picks(e, at)], params, enabled=enabled)

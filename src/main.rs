@@ -309,6 +309,7 @@ impl StepCamApp {
         }
         for op in &mut self.job.step.ops {
             match &mut op.kind {
+                OpKind::Tab(t) => t.place_z(Some((part_bottom, part_top))),
                 OpKind::Face(f) => f.region = region,
                 OpKind::Rough(r) | OpKind::Finish(r) => {
                     if r.stock_region != region {
@@ -1925,6 +1926,14 @@ fn refresh_ops(ops: &mut [StepOp], model: &step::Model, old: &step::Placement, n
                 }
             }
             OpKind::Tab(t) => {
+                let (x, y) = (t.center[0], t.center[1]);
+                let mv = |z: &mut stepmill::TabZ| {
+                    if let stepmill::TabZ::Bottom(v) | stepmill::TabZ::Line(v) = z {
+                        *v = new.point(old.inv_point([x, y, *v]))[2];
+                    }
+                };
+                mv(&mut t.z_at);
+                mv(&mut t.own_z);
                 t.center = new.point(old.inv_point(t.center));
                 let d = new.dir(old.inv_dir([t.angle.cos(), t.angle.sin(), 0.0]));
                 if d[0].hypot(d[1]) > 1e-6 {
@@ -2033,7 +2042,32 @@ fn app_defaults_path() -> Option<std::path::PathBuf> {
 
 /// Mill tab on `edge` at `point`, `angle` = edge tangent in XY (radians).
 fn mill_tab(model: &step::Model, edge: usize, point: [f64; 3], angle: f64, settings: &Settings) -> MillTab {
-    MillTab { center: point, angle, edges: model.edge_chain(edge).0, z_height: settings.tab_height, width: settings.tab_width, ..Default::default() }
+    let z = stepmill::TabZ::Bottom(point[2]);
+    MillTab { center: point, angle, edges: model.edge_chain(edge).0, z_height: settings.tab_height, width: settings.tab_width, z_at: z, own_z: z, ..Default::default() }
+}
+
+/// A cylinder's axis direction in XY (unit), if it lies level (normal to Z).
+fn level_axis(c: &step::Cyl) -> Option<[f64; 2]> {
+    let l = c.axis[0].hypot(c.axis[1]);
+    (c.axis[2].abs() < 1e-4 && l > 1e-9).then(|| [c.axis[0] / l, c.axis[1] / l])
+}
+
+/// Mill tab on the outside of a level cylinder: on its centre line height,
+/// on the side of the cylinder and at the place along it nearest `click`,
+/// running along the cylinder and sticking out from it.
+fn cylinder_tab(c: &step::Cyl, click: [f64; 3], settings: &Settings) -> Option<MillTab> {
+    let a = level_axis(c)?;
+    let o = c.origin;
+    let t = (click[0] - o[0]) * a[0] + (click[1] - o[1]) * a[1];
+    let foot = [o[0] + a[0] * t, o[1] + a[1] * t];
+    // square to the axis, towards the click
+    let n = [-a[1], a[0]];
+    let side = if (click[0] - foot[0]) * n[0] + (click[1] - foot[1]) * n[1] < 0.0 { -1.0 } else { 1.0 };
+    let centre = [foot[0] + n[0] * c.r * side, foot[1] + n[1] * c.r * side, o[2]];
+    let z = stepmill::TabZ::Line(o[2]);
+    let mut tab = MillTab { center: centre, angle: a[1].atan2(a[0]), z_height: settings.tab_height, width: settings.tab_width, z_at: z, own_z: z, ..Default::default() };
+    tab.place_z(None);
+    Some(tab)
 }
 
 /// Holes for "Add to thread milling" on cylinder face `fi` (plus the
@@ -2242,6 +2276,20 @@ fn context_menu(
                 {
                     if let Some(p) = face_pocket(f, *fi, stock_top) {
                         ops.push(StepOp { enabled: true, kind: OpKind::Pocket(p) });
+                    }
+                    ui.close_menu();
+                }
+            } else if let Some(c) = f.cyl.filter(|c| !f.planar && level_axis(c).is_some()) {
+                ui.label(format!("Level cylinder Ø{}{}", gcode::fmt(c.r * 2.0), if c.hole { " (hole)" } else { "" }));
+                ui.separator();
+                if ui
+                    .add_enabled(!c.hole, egui::Button::new("Add mill tab"))
+                    .on_hover_text("Rectangular tab on the cylinder's centre line height, sticking out from its outside at the clicked point, along the cylinder; the cutter lifts over it")
+                    .on_disabled_hover_text("Mill tabs go on the outside of a cylinder, not in a hole")
+                    .clicked()
+                {
+                    if let Some(t) = cylinder_tab(&c, click.unwrap_or(c.origin), settings) {
+                        ops.push(StepOp { enabled: true, kind: OpKind::Tab(t) });
                     }
                     ui.close_menu();
                 }
@@ -2798,11 +2846,26 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             }
         }
         OpKind::Tab(t) => {
-            num(ui, "Z height", &mut t.z_height, 0.05, " mm", "Extruded up from the edge");
+            ui.label("Position");
+            egui::ComboBox::from_id_salt(("tab_z", i)).selected_text(t.z_at.label()).show_ui(ui, |ui| {
+                for z in t.z_choices() {
+                    let hover = match z {
+                        stepmill::TabZ::Bottom(_) => "Up from the edge it was put on",
+                        stepmill::TabZ::Line(_) => "Centred on the centre line of the cylinder it was put on",
+                        stepmill::TabZ::PartCentre => "Centred half way up the part",
+                        stepmill::TabZ::PartBase => "Up from the bottom of the part",
+                    };
+                    ui.selectable_value(&mut t.z_at, z, z.label()).on_hover_text(hover);
+                }
+            })
+            .response
+            .on_hover_text("The tab's height: the cutter lifts over everything in the tab's outline below its top");
+            ui.end_row();
+            num(ui, "Z height", &mut t.z_height, 0.05, " mm", "The tab's height (centred on a centre line, up from an edge or the base)");
             num(ui, "Width", &mut t.width, 0.1, " mm", "Along the edge");
             num(ui, "Depth", &mut t.depth, 0.1, " mm", "Across the edge");
-            ui.label("Edge point");
-            ui.label(format!("X{} Y{} Z{}", gcode::fmt(t.center[0]), gcode::fmt(t.center[1]), gcode::fmt(t.center[2])));
+            ui.label("Tab");
+            ui.label(format!("X{} Y{}, Z{} to Z{}", gcode::fmt(t.center[0]), gcode::fmt(t.center[1]), gcode::fmt(t.center[2]), gcode::fmt(t.top())));
             ui.end_row();
             let mut deg = t.angle.to_degrees();
             num(ui, "Direction", &mut deg, 0.5, "°", "Tangent of the edge at the clicked point");
@@ -2824,6 +2887,50 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mill_tabs_on_level_cylinders() {
+        // testdata/cylinder.py: Ø5 along Y, 20 long, centre line at Z0
+        let m = step::load("testdata/cylinder.step").unwrap();
+        let fi = m.faces.iter().position(|f| f.cyl.is_some() && !f.planar).unwrap();
+        let c = m.faces[fi].cyl.unwrap();
+        assert!(level_axis(&c).is_some() && !c.hole);
+        let s = Settings::default();
+        let mut t = cylinder_tab(&c, [-3.0, -7.0, 1.0], &s).unwrap();
+        // on the clicked side, at the clicked place along it, on the centre line
+        assert!((t.center[0] + 2.5).abs() < 1e-6 && (t.center[1] + 7.0).abs() < 1e-6, "{:?}", t.center);
+        assert!((t.angle.sin().abs() - 1.0).abs() < 1e-9, "along the cylinder (Y)");
+        assert!((t.center[2] + s.tab_height / 2.0).abs() < 1e-9 && (t.top() - s.tab_height / 2.0).abs() < 1e-9);
+        // moved to the part's base and centre, and back
+        t.z_at = stepmill::TabZ::PartBase;
+        t.place_z(Some((m.min[2], m.max[2])));
+        assert!((t.center[2] + 2.5).abs() < 1e-6);
+        t.z_at = stepmill::TabZ::PartCentre;
+        t.z_height = 2.0;
+        t.place_z(Some((m.min[2], m.max[2])));
+        assert!((t.center[2] + 1.0).abs() < 1e-6 && (t.top() - 1.0).abs() < 1e-6);
+        t.z_at = t.own_z;
+        t.place_z(Some((m.min[2], m.max[2])));
+        assert!((t.center[2] + 1.0).abs() < 1e-6, "centred on the cylinder's centre line");
+        // vertical cylinders get none
+        let mut up = c;
+        up.axis = [0.0, 0.0, 1.0];
+        assert!(cylinder_tab(&up, [0.0; 3], &s).is_none());
+    }
+
+    #[test]
+    fn edge_tabs_keep_their_height_when_moved_back() {
+        let mut t = MillTab { center: [1.0, 2.0, -4.0], ..Default::default() };
+        // older jobs: the tab's Z as it is
+        t.place_z(Some((-10.0, 0.0)));
+        assert_eq!(t.own_z, stepmill::TabZ::Bottom(-4.0));
+        t.z_at = stepmill::TabZ::PartBase;
+        t.place_z(Some((-10.0, 0.0)));
+        assert_eq!(t.center[2], -10.0);
+        t.z_at = t.own_z;
+        t.place_z(Some((-10.0, 0.0)));
+        assert_eq!(t.center[2], -4.0);
+    }
+
     #[test]
     fn command_line_model_switch() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
