@@ -186,6 +186,7 @@ Every operation has a **Tool** (from the tool table), **Feed** (mm/min) and **Sp
 - **Order:** each area is cut all the way down before the next: the band round the outside through all its layers, then each pocket, step or hole in turn. A layer is cut only once the cuts above it are done. Going down an area, the tool stays on the floor it has just cleared: it feeds across to the next layer's start, or goes straight down where it stands, instead of lifting out. Moves to another area travel 0.5 mm above the deepest layer cleared all along the way, and go up to the retract height only when no layer is clear.
 - **Stock facing:** if the stock is taller than the part, roughing first faces it down to the part top (plus stock to leave) over the same band. The row shows the Z range, or *none*. **Facing** picks its pattern, as for the Face op (see Face below). Except with Spiral, a lap round the band's edge follows the facing.
 - **Slopes and curves:** sloped and curved surfaces (fillets, chamfers, domes) are followed. They are roughed down in steps, and the outline steps in and out with them.
+- **Tool:** an end mill, or a ball nose from the ball nose table (listed below the end mills). A ball nose clears the same areas as an end mill of the same Ø: its paths are offset by the full radius, so it never cuts into the part. It leaves scallops between passes on floors and a fillet of its radius at the foot of each wall. A Finish after it allows for that fillet when it rapids down. Only Rough ops take a ball nose; the others show an error.
 - **Layer height:** the spacing of the layers. Extra layers are added at every flat floor and at the top and foot of every sloped or curved surface, so each one is roughed to its depth.
 - **Stepover:** % of the cutter Ø between passes.
 - **Stock to leave:** left on all walls and floors for finishing operations. The default is 0.
@@ -316,6 +317,17 @@ Only full, vertical holes qualify. Bosses, slot ends, corner fillets and bores o
 - Any other cut lifts over it.
 
 Untick the thread item and the hole is cut by the other operations again. Mill tabs don't apply to thread milling.
+
+### Register holes
+
+**➕ Register** at the top of the operations list adds four registration holes, for example for dowel pins so the stock can be turned over and put back in the same place. It goes first in the list, so the holes are bored while the stock is still held all round.
+
+- **Pattern:** the holes sit at the corners of a rectangle, **Spacing X** × **Spacing Y** centre to centre (100 × 200 by default), round **Centre** (the stock centre by default). The details list the four hole positions. When the part moves (placement), the centre moves with it.
+- **Hole Ø:** 4 mm by default. Each hole is helix-bored at the **Ramp angle**, as threaded holes are bored, and finishes with a flat revolution at the bottom. The feed and stepover are the hole-milling settings.
+- **Tool:** an end mill smaller than the hole. The default is the largest one up to 0.8 × the hole Ø: the 3.175 mm cutter for Ø4.
+- **Depth:** from **Start Z** (the stock top, which it follows) to **Bottom Z**. By default it goes through the stock by the overcut, into the spoilboard.
+- **Copies:** with several copies on the Nest tab, there is one set of holes, centred on the copies.
+- **Warning:** "⚠ a registration hole is inside the part's footprint" if a hole would cut into the part's bounding box. Space the holes wider or move the centre.
 
 ### Mill tabs
 
@@ -536,6 +548,7 @@ Each method takes a selection: a selector string applied to the part (such as `"
 
 - `job.rough(**params)`
 - `job.manual(code, name="Manual program")`: a hand-written program, as on the Manual tab, in program coordinates. Its errors stop `generate()`; its warnings are in `result.warnings`.
+- `job.register(**params)`: the four registration holes. `hole_dia` (or `dia`), `spacing_x` / `spacing_y` (or `width` / `length`), `centre`, `start_z`, `bottom_z`, `ramp_angle` and `tool`. A hole on the part gives a warning in `result.warnings`.
 - `job.finish(**params)`: wall finishing after roughing. `result.warnings` says if no `rough()` comes before it.
 - `job.face(faces=">Z", **params)`: one Face per flat, up-facing face.
 - `job.pocket(faces_or_edges, **params)`:
@@ -616,10 +629,11 @@ These apply to ops, tabs and jobs made afterwards. Existing ones keep their own 
 
 ### Tool tables
 
-Tool numbers must be unique across all three tables. Groups and operations follow their tool when you edit it.
+Tool numbers must be unique across all the tables. Groups and operations follow their tool when you edit it.
 
 - **Milling cutters (end mills):** tool number, **Cutter Ø** and **Flute length**. **➕ Add cutter** adds one. The defaults are T1 to T5: 1×3, 1.5×6, 2×12, 3×17 and 3.175×17.
 - **Thread mills (single profile):** one for each thread size, with tool number, Ø (it must be smaller than the hole) and **Reach**. The defaults are T11 to T16 for M2 to M6.
+- **Ball nose end mills:** tool number, **Ø** (the ball radius is half of it) and **Flute length**. **➕ Add ball nose** adds one. The defaults are T31 to T36: Ø1, 1.5, 2, 2.5, 3 and 3.175, with flutes three times the diameter (9.5 for Ø3.175). Rough ops can use them (see Rough); Manual programs can call them too. Both get a `ball nose` tool comment and are simulated with a round end.
 - **Engraving bits (tapered):** tool number, **Included angle** (the full angle of the cone), **Tip flat Ø** and **Max depth**. **➕ Add engraving bit** adds one. The defaults are T21 to T23: 30°, 60° and 90°, with 0.1, 0.2 and 0.3 mm tips.
 
 **⭐ Save as app defaults** saves the settings and tool tables to `~/.config/stepcam/settings.json` (`%APPDATA%\stepcam\settings.json` on Windows). The app starts with them, so your tool table and the defaults above are in place for every new job. A job you open still brings its own settings. **Reset all settings to defaults** puts everything back to the built-in values. Save as app defaults again afterwards to make that stick.

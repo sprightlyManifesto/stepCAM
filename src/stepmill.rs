@@ -535,6 +535,8 @@ pub enum OpKind {
     Omit(OmitOp),
     /// A hand-written program (Manual tab), sent as it is.
     Manual(crate::manual::ManualOp),
+    /// Registration holes round the job.
+    Register(RegisterOp),
 }
 
 /// Areas picked on the model that the ops after this one treat as filled in.
@@ -792,6 +794,51 @@ pub struct ThreadOp {
     pub group: crate::model::ThreadGroup,
 }
 
+/// Registration holes: four plain holes helically bored on a rectangle
+/// round the job (e.g. for dowel pins to flip the stock over).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RegisterOp {
+    pub cutter: Cutter,
+    /// Hole diameter (mm).
+    pub dia: f64,
+    /// Hole spacing in X and in Y (centre to centre, mm).
+    pub width: f64,
+    pub length: f64,
+    /// Centre of the rectangle (model XY).
+    pub centre: [f64; 2],
+    /// Top of the holes and their bottom.
+    pub start_z: f64,
+    pub z: f64,
+    /// Helix descent angle (degrees).
+    pub ramp_angle: f64,
+}
+
+impl Default for RegisterOp {
+    fn default() -> Self {
+        RegisterOp { cutter: Cutter::C3x17, dia: 4.0, width: 100.0, length: 200.0, centre: [0.0, 0.0], start_z: 0.0, z: -10.0, ramp_angle: 3.0 }
+    }
+}
+
+impl RegisterOp {
+    /// The four hole centres (model XY), anticlockwise from the bottom left.
+    pub fn holes(&self) -> [P2; 4] {
+        let (hx, hy) = (self.width / 2.0, self.length / 2.0);
+        let [cx, cy] = self.centre;
+        [[cx - hx, cy - hy], [cx + hx, cy - hy], [cx + hx, cy + hy], [cx - hx, cy + hy]]
+    }
+
+    pub fn bore(&self) -> crate::gcode::Bore {
+        crate::gcode::Bore { tool_dia: self.cutter.dia(), hole_dia: self.dia, top: self.start_z, depth: self.start_z - self.z, ramp_angle: self.ramp_angle }
+    }
+
+    /// Holes that would cut into a part whose XY box is `min`..`max`.
+    pub fn hits_part(&self, min: P3, max: P3) -> bool {
+        let r = self.dia / 2.0;
+        self.holes().iter().any(|h| h[0] + r > min[0] && h[0] - r < max[0] && h[1] + r > min[1] && h[1] - r < max[1])
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StepOp {
     pub enabled: bool,
@@ -834,6 +881,7 @@ impl StepOp {
                 format!("Thread {} x{} - {} hole(s) from Z{}", t.group.thread.name(), fmt(t.group.thread.pitch()), n, fmt(t.group.start_z))
             }
             OpKind::Manual(m) => format!("Manual: {} ({} lines)", m.name, m.line_count()),
+            OpKind::Register(r) => format!("Register 4 x Ø{} holes {} x {} to Z{}", fmt(r.dia), fmt(r.width), fmt(r.length), fmt(r.z)),
         }
     }
     /// Surface the op was made from (None for edge-based ops).
@@ -856,6 +904,7 @@ impl StepOp {
                 engrave::EngraveTool::Bit(_) => None,
             },
             OpKind::Thread(t) => Some(&mut t.group.cutter),
+            OpKind::Register(r) => Some(&mut r.cutter),
             OpKind::Tab(_) | OpKind::Omit(_) | OpKind::Manual(_) => None,
         }
     }
@@ -882,7 +931,7 @@ impl StepOp {
             OpKind::Pocket(p) => &p.edges,
             OpKind::Tab(t) => &t.edges,
             OpKind::Profile(p) => &p.edges,
-            OpKind::Face(_) | OpKind::Rough(_) | OpKind::Finish(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => &[],
+            OpKind::Face(_) | OpKind::Rough(_) | OpKind::Finish(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) | OpKind::Register(_) => &[],
         }
     }
 }
@@ -3360,7 +3409,8 @@ pub fn op_warnings(ops: &[StepOp], s: &Settings) -> Vec<(usize, String)> {
 /// only down to the Finish start.
 fn finish_clearance(before: &[StepOp], fin: &RoughOp) -> Option<f64> {
     before.iter().rev().filter(|o| o.enabled).find_map(|o| match &o.kind {
-        OpKind::Rough(r) if r.cutter.dia() <= fin.cutter.dia() + 1e-9 => Some(r.layer_height + r.allowance.max(0.0) + 0.5),
+        // a ball nose also leaves a fillet of its radius at the foot of each wall
+        OpKind::Rough(r) if r.cutter.dia() <= fin.cutter.dia() + 1e-9 => Some(r.layer_height + r.allowance.max(0.0) + 0.5 + if r.cutter.ball { r.cutter.dia() / 2.0 } else { 0.0 }),
         _ => None,
     })
 }
@@ -3696,6 +3746,33 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
             return e;
         }
         OpKind::Omit(_) => return e,
+        OpKind::Register(r) => {
+            let c = r.cutter;
+            if s.lookup(c).is_none() {
+                e.push(format!("T{} is not in the tool table", c.tool));
+            }
+            if c.ball {
+                e.push(format!("T{} is a ball nose: only Rough ops can use one", c.tool));
+            }
+            if !(r.dia > c.dia() + 1e-9) {
+                e.push(format!("cutter Ø{} must be smaller than the hole Ø{}", fmt(c.dia()), fmt(r.dia)));
+            }
+            if r.start_z <= r.z + 1e-9 {
+                e.push(format!("start Z {} must be above the bottom Z {}", fmt(r.start_z), fmt(r.z)));
+            } else if r.start_z - r.z > c.flute_len() {
+                e.push(format!("depth {} exceeds cutter flute length {}", fmt(r.start_z - r.z), fmt(c.flute_len())));
+            }
+            if !(r.width > r.dia && r.length > r.dia) {
+                e.push("hole spacing must be more than the hole Ø".into());
+            }
+            if !(r.ramp_angle > 0.0 && r.ramp_angle <= 45.0) {
+                e.push("ramp angle must be > 0 and <= 45 degrees".into());
+            }
+            if r.start_z + s.clearance > s.safe_z {
+                e.push(format!("clearance height {} is above the rapid plane Z {}", fmt(r.start_z + s.clearance), fmt(s.safe_z)));
+            }
+            return e;
+        }
         OpKind::Manual(m) => {
             // (the arcs are checked from where the program really starts
             // when it is generated)
@@ -3710,6 +3787,9 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
     };
     if s.lookup(cutter).is_none() {
         e.push(format!("T{} is not in the tool table", cutter.tool));
+    }
+    if cutter.ball && !matches!(op.kind, OpKind::Rough(_)) {
+        e.push(format!("T{} is a ball nose: only Rough ops can use one", cutter.tool));
     }
     if start <= floor + 1e-9 {
         e.push(format!("start Z {} must be above the surface Z {}", fmt(start), fmt(floor)));
@@ -3908,6 +3988,22 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             w.line(format!("G0 Z{}", fmt(s.safe_z)));
             continue;
         }
+        // registration holes: once round the whole job (centred on the
+        // copies' centres when there are several)
+        if let OpKind::Register(r) = &op.kind {
+            let n = offsets.len() as f64;
+            let c = offsets.iter().map(|o| o.apply(r.centre)).fold([0.0, 0.0], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n]);
+            let placed = RegisterOp { centre: c, ..r.clone() };
+            let locs: Vec<(f64, f64)> = placed.holes().iter().map(|h| (h[0], h[1])).collect();
+            w.line(String::new());
+            w.change(s, r.cutter.tool_number(), &r.cutter.describe(), s.spindle_rpm);
+            w.line(format!("(op {}: {})", i + 1, op.label()));
+            w.line(format!("G0 Z{}", fmt(s.safe_z)));
+            w.raw(&crate::gcode::helix_bore_code(s, placed.bore(), &locs));
+            w.line(format!("G0 Z{}", fmt(s.safe_z)));
+            here = [locs[locs.len() - 1].0, locs[locs.len() - 1].1];
+            continue;
+        }
         // a manual program goes in as it is: it is in program coordinates,
         // so it is moved to the model's here (the whole program is moved
         // back at the end), and only once whatever the copies
@@ -3951,14 +4047,14 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             w.line(format!("G0 Z{}", fmt(s.safe_z)));
             continue;
         }
-        let mill = |c: Cutter| (c.tool_number(), c.dia() / 2.0, format!("endmill Ø{} flute {}", fmt(c.dia()), fmt(c.flute_len())));
+        let mill = |c: Cutter| (c.tool_number(), c.dia() / 2.0, c.describe());
         let ((t, tool_r, tool_desc), speed, start_z) = match &op.kind {
             OpKind::Face(f) => (mill(f.cutter), f.speed, f.start_z),
             OpKind::Pocket(p) => (mill(p.cutter), p.speed, p.start_z),
             OpKind::Profile(p) => (mill(p.cutter), p.speed, p.start_z),
             OpKind::Rough(r) | OpKind::Finish(r) => (mill(r.cutter), r.speed, r.start_z),
             OpKind::Engrave(g) => ((g.tool.tool_number(), g.tool.width_at(g.depth) / 2.0, g.tool.describe()), g.speed, g.z),
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) | OpKind::Register(_) => unreachable!(),
         };
         let retract = start_z.max(tabs_top) + s.clearance;
         let mut moves = match &op.kind {
@@ -3987,7 +4083,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
                 Ok(m) => m,
                 Err(e) => return Err(vec![format!("op {}: {e}", i + 1)]),
             },
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) | OpKind::Register(_) => unreachable!(),
         };
         let start = match moves.first() {
             Some(Mv::Rapid(p)) | Some(Mv::Feed(p, _)) => [p[0], p[1], s.safe_z],
@@ -6262,5 +6358,36 @@ mod stock_model_tests {
         let (a, b) = (feeds(&generate(&boxed, &s).unwrap()), feeds(&generate(&model, &s).unwrap()));
         let len = |f: &[P3]| f.windows(2).map(|w| crate::step::dist(w[0], w[1])).sum::<f64>();
         assert!((len(&a) - len(&b)).abs() < 0.02 * len(&a), "box {} model {}", len(&a), len(&b));
+    }
+}
+
+#[cfg(test)]
+mod register_tests {
+    use super::*;
+
+    #[test]
+    fn register_holes_are_helix_bored_on_the_rectangle() {
+        let op = RegisterOp { cutter: Cutter::C3x17, centre: [10.0, 20.0], start_z: 0.0, z: -5.0, ..Default::default() };
+        assert_eq!(op.holes(), [[-40.0, -80.0], [60.0, -80.0], [60.0, 120.0], [-40.0, 120.0]]);
+        let job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Register(op.clone()) }], ..Default::default() };
+        let s = Settings { safe_z: 10.0, ..Default::default() };
+        let code = generate(&job, &s).unwrap();
+        assert!(code.contains("T4 M6"), "{code}");
+        assert_eq!(code.matches("(bore X").count(), 4);
+        // every cutting move is a 0.5 mm radius helix (Ø4 hole, Ø3 cutter) round a hole, down to Z-5
+        let tp = crate::toolpath::parse(&code);
+        let feeds: Vec<[f32; 3]> = tp.paths.iter().filter(|p| p.kind != crate::toolpath::MoveKind::Rapid).flat_map(|p| p.pts.clone()).collect();
+        assert!(!feeds.is_empty());
+        for q in &feeds {
+            let d = op.holes().iter().map(|h| (q[0] as f64 - h[0]).hypot(q[1] as f64 - h[1])).fold(f64::MAX, f64::min);
+            assert!(d < 0.5 + 1e-3, "{q:?} is {d} from the nearest hole");
+        }
+        let low = feeds.iter().map(|q| q[2]).fold(f32::MAX, f32::min);
+        assert!((low + 5.0).abs() < 1e-4, "{low}");
+        // the part footprint check and validation
+        assert!(op.hits_part([0.0, -79.0, -5.0], [61.0, 10.0, 0.0]));
+        assert!(!op.hits_part([-30.0, -70.0, -5.0], [50.0, 110.0, 0.0]));
+        let bad = StepOp { enabled: true, kind: OpKind::Register(RegisterOp { cutter: Cutter::C3_175x17, dia: 3.0, ..op }) };
+        assert!(validate(&bad, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("smaller than the hole")));
     }
 }

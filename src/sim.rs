@@ -21,12 +21,14 @@ pub enum Shape {
     /// Tapered engraving bit: tip flat radius, tan of the half angle, radius
     /// where the taper meets the shank.
     Vee { tip: f64, tan: f64, r: f64 },
+    /// Ball nose end mill: ball radius.
+    Ball { r: f64 },
 }
 
 impl Shape {
     pub fn radius(self) -> f64 {
         match self {
-            Shape::Flat { r } | Shape::Vee { r, .. } => r,
+            Shape::Flat { r } | Shape::Vee { r, .. } | Shape::Ball { r } => r,
         }
     }
 
@@ -35,6 +37,7 @@ impl Shape {
     pub fn height(self, d: f64) -> Option<f64> {
         match self {
             Shape::Flat { r } => (d <= r).then_some(0.0),
+            Shape::Ball { r } => (d <= r).then(|| r - (r * r - d * d).max(0.0).sqrt()),
             Shape::Vee { tip, tan, r } => {
                 if d > r {
                     None
@@ -47,10 +50,11 @@ impl Shape {
         }
     }
 
-    /// Length of the taper (Vee) from the tip to the full radius.
+    /// Length of the taper (Vee) or ball from the tip to the full radius.
     pub fn taper_len(self) -> f64 {
         match self {
             Shape::Flat { .. } => 0.0,
+            Shape::Ball { r } => r,
             Shape::Vee { tip, tan, r } => (r - tip) / tan.max(1e-6),
         }
     }
@@ -72,7 +76,7 @@ pub struct SimTool {
 /// Shank of engraving bits (1/8").
 const ENGRAVER_SHANK_R: f64 = 1.5875;
 
-/// The tool with machine number `t` from the three tool tables.
+/// The tool with machine number `t` from the tool tables.
 pub fn tool_for(s: &Settings, t: u32) -> SimTool {
     if let Some(c) = s.cutters.iter().find(|c| c.tool == t) {
         return SimTool { number: t, shape: Shape::Flat { r: c.dia / 2.0 }, flute: c.flute, name: format!("T{t} end mill Ø{}", crate::gcode::fmt(c.dia)), known: true, thread: false };
@@ -87,6 +91,9 @@ pub fn tool_for(s: &Settings, t: u32) -> SimTool {
         let tan = (e.angle.clamp(1.0, 179.0).to_radians() / 2.0).tan();
         let r = ENGRAVER_SHANK_R.max(e.width_at(e.max_depth) / 2.0).max(e.tip / 2.0 + 0.01);
         return SimTool { number: t, shape: Shape::Vee { tip: e.tip / 2.0, tan, r }, flute: e.max_depth, name: format!("T{t} engraver {}", e.name()), known: true, thread: false };
+    }
+    if let Some(b) = s.ball_mills.iter().find(|b| b.tool == t) {
+        return SimTool { number: t, shape: Shape::Ball { r: b.dia / 2.0 }, flute: b.flute, name: format!("T{t} ball nose Ø{}", crate::gcode::fmt(b.dia)), known: true, thread: false };
     }
     SimTool { number: t, shape: Shape::Flat { r: 1.5 }, flute: 1e9, name: format!("T{t} (not in tool table, shown as Ø3)"), known: false, thread: false }
 }
@@ -444,7 +451,7 @@ impl ZMap {
                             let z = zt(t0).min(zt(t1));
                             Some((z, z))
                         }
-                        Shape::Vee { .. } => {
+                        Shape::Vee { .. } | Shape::Ball { .. } => {
                             let eval = |t: f64| {
                                 let (px, py) = (dx - ux * t, dy - uy * t);
                                 shape.height(px.hypot(py)).map(|h| (zt(t) + h, zt(t)))
@@ -745,6 +752,21 @@ mod tests {
     }
 
     #[test]
+    fn ball_nose_cuts_a_round_groove() {
+        // T35 = Ø3 ball (R1.5), 1 deep: z = -1 + 1.5 - sqrt(1.5² - d²)
+        let code = "T35 M6\nG0 X2 Y5 Z1\nG1 Z-1 F100\nG1 X8 F300\nG0 Z5\n";
+        let mut s = sim(code, [0.0, 0.0, -3.0], [10.0, 10.0, 0.0], 500);
+        run(&mut s);
+        assert!(s.prog.tools.iter().any(|t| t.number == 35 && matches!(t.shape, Shape::Ball { .. })));
+        let m = &s.map;
+        assert!((z_at(m, 5.0, 5.0) + 1.0).abs() < 0.03);
+        let z = z_at(m, 5.0, 5.9) as f64;
+        let want = -1.0 + 1.5 - (1.5f64 * 1.5 - 0.9 * 0.9).sqrt();
+        assert!((z - want).abs() < 0.04, "{z} vs {want}");
+        assert_eq!(z_at(m, 5.0, 6.5), 0.0);
+    }
+
+    #[test]
     fn rapids_through_material_and_too_deep_cuts_are_reported() {
         let code = "T1 M6\nG0 X5 Y5 Z5\nG0 Z-1\nG1 Z-4 F100\nG0 Z5\n";
         let mut s = sim(code, [0.0, 0.0, -10.0], [10.0, 10.0, 0.0], 100);
@@ -837,5 +859,33 @@ mod tests {
         let part = sim.map.surface_of(top_tris(&model));
         let worst = sim.map.z.iter().zip(&part).filter(|(_, p)| !p.is_nan()).map(|(z, p)| p - z).fold(0f32, f32::max);
         assert!(worst < 0.07, "gouge {worst}");
+    }
+
+    #[test]
+    fn ball_nose_rough_does_not_gouge() {
+        // the same job roughed with the Ø3 ball nose (T35)
+        use crate::stepmill::*;
+        let model = crate::step::parse_model(include_str!("../testdata/a.step")).unwrap();
+        let (smin, smax) = Stock { z: 2.0, ..Default::default() }.bounds(model.min, model.max);
+        let mut s = Settings { safe_z: 25.0, ..Default::default() };
+        s.ball_mills[4].flute = 20.0; // the part is 16 deep
+        let ball = s.ball_mills[4].cutter();
+        let op = RoughOp { cutter: ball, start_z: smax[2], bottom_z: model.min[2], faces: rough_faces(&model), stock_region: [smin[0], smin[1], smax[0], smax[1]], ..Default::default() };
+        let stop = StepOp { enabled: true, kind: OpKind::Rough(op) };
+        assert!(validate(&stop, &s, f64::NEG_INFINITY).is_empty(), "{:?}", validate(&stop, &s, f64::NEG_INFINITY));
+        let job = StepJob { ops: vec![stop], ..Default::default() };
+        let code = generate(&job, &s).unwrap();
+        assert!(code.contains("T35 M6 (ball nose D3 flute 20)"), "{}", &code[..400]);
+        let mut sim = Sim::new(Program::parse(&code, &s), smin, smax, 200);
+        run(&mut sim);
+        assert!(sim.prog.tools.iter().any(|t| matches!(t.shape, Shape::Ball { .. })));
+        assert!(sim.removed() > 100.0);
+        assert!(!sim.events.values().any(|e| e.kind == EventKind::RapidCut), "{:?}", sim.events);
+        let part = sim.map.surface_of(top_tris(&model));
+        let worst = sim.map.z.iter().zip(&part).filter(|(_, p)| !p.is_nan()).map(|(z, p)| p - z).fold(0f32, f32::max);
+        assert!(worst < 0.07, "gouge {worst}");
+        // only Rough ops take a ball nose
+        let fin = StepOp { enabled: true, kind: OpKind::Finish(RoughOp { cutter: ball, ..Default::default() }) };
+        assert!(validate(&fin, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("only Rough ops")));
     }
 }

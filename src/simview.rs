@@ -993,6 +993,16 @@ fn draw_tool(v: &View3d, painter: &egui::Painter, rect: Rect, sim: &Sim) {
             let l = tool.shape.taper_len() as f32;
             (vec![ring(tip, t as f32), ring(tip + l, r)], tip + l)
         }
+        Shape::Ball { .. } => {
+            let mut rings: Vec<Vec<Pos2>> = (0..=6)
+                .map(|k| {
+                    let a = k as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+                    ring(tip + r * (1.0 - a.cos()), (r * a.sin()).max(0.01))
+                })
+                .collect();
+            rings.push(ring(tip + flute, r));
+            (rings, tip + flute)
+        }
     };
     let shank_len = (4.0 * r).max(12.0);
     let parts = [(cut_rings, FLUTES), (vec![ring(shank_from, r), ring(shank_from + shank_len, r)], SHANK)];

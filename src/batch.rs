@@ -22,7 +22,7 @@
 //!   "settings_file": "stepcam-settings.json",                // optional
 //!   "settings": {"spindle_rpm": 12000, ...},                 // optional overrides
 //!   "ops": [ {"type": "rough" | "finish" | "face" | "pocket" | "profile" | "engrave" |
-//!                     "thread" | "thread_alike" | "tab" | "omit",   // omit: no params
+//!                     "thread" | "thread_alike" | "tab" | "omit" | "manual" | "register",   // omit: no params
 //!             "picks": [{"point": [x,y,z], "normal": [..]?, "tangent": [..]?}, ...],
 //!             "on": "face" | "edge",                         // pocket only
 //!             "enabled": true,
@@ -237,6 +237,13 @@ fn run(spec: &Spec) -> (Value, i32) {
     for (k, w) in stepmill::op_warnings(&job.ops, &settings) {
         warnings.push(format!("operation {} ({}): {w}", k + 1, job.ops[k].label()));
     }
+    for (k, o) in job.ops.iter().enumerate() {
+        if let OpKind::Register(r) = &o.kind {
+            if o.enabled && r.hits_part(model.min, model.max) {
+                warnings.push(format!("operation {} ({}): a registration hole is inside the part's footprint", k + 1, o.label()));
+            }
+        }
+    }
     // the rapid plane as on the Step Milling tab
     let mut gen_settings = settings.clone();
     gen_settings.safe_z = model.max[2].max(stock_top) + job.rapid_above;
@@ -407,6 +414,7 @@ fn build(o: &OpSpec, model: &step::Model, stock: ([f64; 3], [f64; 3]), stock_top
     Ok(match o.kind.as_str() {
         "rough" => vec![OpKind::Rough(crate::rough_op(model, stock, s))],
         "manual" => vec![OpKind::Manual(Default::default())],
+        "register" => vec![OpKind::Register(crate::register_op(stock, s))],
         "finish" => vec![OpKind::Finish(crate::finish_op(model, stock, s))],
         "face" => faces()?.into_iter().map(|fi| up_flat(fi).map(|_| OpKind::Face(crate::face_op(model, fi, stock_top, s)))).collect::<Result<_, _>>()?,
         "pocket" => match o.on.as_deref() {
@@ -662,7 +670,12 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
         }
         OpKind::Rough(mut o) => {
             if let Some(t) = &tool {
-                o.cutter = cutter(t)?;
+                // Rough also takes a ball nose
+                let n = t.as_u64().unwrap_or(0) as u32;
+                o.cutter = match s.ball_mills.iter().find(|b| b.tool == n) {
+                    Some(b) => b.cutter(),
+                    None => cutter(t).map_err(|e| format!("{e} or ball nose"))?,
+                };
             }
             // the faces' meshes are not serialised: keep them
             let faces = o.faces.clone();
@@ -719,6 +732,12 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
             OpKind::Tab(t)
         }
         OpKind::Omit(_) => return Err("omit takes no parameters".into()),
+        OpKind::Register(mut o) => {
+            if let Some(t) = &tool {
+                o.cutter = cutter(t)?;
+            }
+            OpKind::Register(merge(&o, &p, "register")?)
+        }
     })
 }
 

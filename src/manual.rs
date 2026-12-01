@@ -1032,6 +1032,7 @@ pub enum ToolKind {
     EndMill(crate::model::Cutter),
     ThreadMill(ThreadSize, crate::model::ThreadMill),
     Engraver(crate::model::Engraver),
+    BallMill(crate::model::BallMill),
 }
 
 pub fn tool_kind(s: &Settings, t: u32) -> Option<ToolKind> {
@@ -1044,6 +1045,9 @@ pub fn tool_kind(s: &Settings, t: u32) -> Option<ToolKind> {
             return Some(ToolKind::ThreadMill(ThreadSize::ALL[i.min(ThreadSize::ALL.len() - 1)], m.clone()));
         }
     }
+    if let Some(b) = s.ball_mills.iter().find(|b| b.tool == t) {
+        return Some(ToolKind::BallMill(*b));
+    }
     s.engravers.iter().find(|e| e.tool == t).map(|e| ToolKind::Engraver(*e))
 }
 
@@ -1052,6 +1056,7 @@ pub fn tool_comment(s: &Settings, t: u32) -> Option<String> {
     Some(match tool_kind(s, t)? {
         ToolKind::EndMill(c) => format!("endmill D{} flute {}", fmt(c.dia), fmt(c.flute)),
         ToolKind::ThreadMill(sz, m) => format!("thread mill {} D{} reach {}", sz.name(), fmt(m.dia), fmt(m.reach)),
+        ToolKind::BallMill(b) => format!("ball nose D{} flute {}", fmt(b.dia), fmt(b.flute)),
         ToolKind::Engraver(e) => format!("engraver {}deg tip D{} max depth {}", fmt(e.angle), fmt(e.tip), fmt(e.max_depth)),
     })
 }
@@ -1062,6 +1067,7 @@ pub fn tool_info(s: &Settings, t: u32) -> String {
         None => format!("T{t}: not in the tool tables (Tools & Settings)"),
         Some(ToolKind::EndMill(c)) => format!("T{t}: flat end mill\nDiameter Ø{} mm (radius {})\nFlute length {} mm", fmt(c.dia), fmt(c.dia / 2.0), fmt(c.flute)),
         Some(ToolKind::ThreadMill(sz, m)) => format!("T{t}: thread mill for {}\nDiameter Ø{} mm\nReach {} mm\nPitch {} mm", sz.name(), fmt(m.dia), fmt(m.reach), fmt(sz.pitch())),
+        Some(ToolKind::BallMill(b)) => format!("T{t}: ball nose end mill\nDiameter Ø{} mm (ball radius {})\nFlute length {} mm", fmt(b.dia), fmt(b.dia / 2.0), fmt(b.flute)),
         Some(ToolKind::Engraver(e)) => format!(
             "T{t}: engraving bit\nIncluded angle {}°\nTip Ø{} mm\nDeepest cut {} mm (Ø{} wide there)",
             fmt(e.angle),
@@ -1074,7 +1080,7 @@ pub fn tool_info(s: &Settings, t: u32) -> String {
 
 /// Every tool in the tables: (number, comment).
 pub fn all_tools(s: &Settings) -> Vec<(u32, String)> {
-    let mut v: Vec<u32> = s.cutters.iter().map(|c| c.tool).chain(s.engravers.iter().map(|e| e.tool)).collect();
+    let mut v: Vec<u32> = s.cutters.iter().map(|c| c.tool).chain(s.engravers.iter().map(|e| e.tool)).chain(s.ball_mills.iter().map(|b| b.tool)).collect();
     for (i, m) in s.thread_mills.iter().enumerate() {
         v.push(if m.tool == 0 { 11 + i as u32 } else { m.tool });
     }

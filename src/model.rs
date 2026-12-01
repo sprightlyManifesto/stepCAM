@@ -89,6 +89,9 @@ pub struct Cutter {
     pub dia: f64,
     /// Flute (cutting) length (mm).
     pub flute: f64,
+    /// A ball nose end mill (from the ball nose table) rather than a flat one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ball: bool,
 }
 
 /// Accepts the current form and the old fixed-list names ("C3x17", ...).
@@ -101,6 +104,8 @@ enum CutterRepr {
         tool: u32,
         dia: f64,
         flute: f64,
+        #[serde(default)]
+        ball: bool,
     },
     Legacy(String),
 }
@@ -108,7 +113,7 @@ enum CutterRepr {
 impl From<CutterRepr> for Cutter {
     fn from(r: CutterRepr) -> Self {
         match r {
-            CutterRepr::Full { id, tool, dia, flute } => Cutter { id, tool, dia, flute },
+            CutterRepr::Full { id, tool, dia, flute, ball } => Cutter { id, tool, dia, flute, ball },
             CutterRepr::Legacy(name) => match name.as_str() {
                 "C1x3" => Cutter::C1x3,
                 "C1_5x6" => Cutter::C1_5x6,
@@ -122,17 +127,25 @@ impl From<CutterRepr> for Cutter {
 
 #[allow(non_upper_case_globals)]
 impl Cutter {
-    pub const C1x3: Cutter = Cutter { id: 1, tool: 1, dia: 1.0, flute: 3.0 };
-    pub const C1_5x6: Cutter = Cutter { id: 2, tool: 2, dia: 1.5, flute: 6.0 };
-    pub const C2x12: Cutter = Cutter { id: 3, tool: 3, dia: 2.0, flute: 12.0 };
-    pub const C3x17: Cutter = Cutter { id: 4, tool: 4, dia: 3.0, flute: 17.0 };
-    pub const C3_175x17: Cutter = Cutter { id: 5, tool: 5, dia: 3.175, flute: 17.0 };
+    pub const C1x3: Cutter = Cutter { id: 1, tool: 1, dia: 1.0, flute: 3.0, ball: false };
+    pub const C1_5x6: Cutter = Cutter { id: 2, tool: 2, dia: 1.5, flute: 6.0, ball: false };
+    pub const C2x12: Cutter = Cutter { id: 3, tool: 3, dia: 2.0, flute: 12.0, ball: false };
+    pub const C3x17: Cutter = Cutter { id: 4, tool: 4, dia: 3.0, flute: 17.0, ball: false };
+    pub const C3_175x17: Cutter = Cutter { id: 5, tool: 5, dia: 3.175, flute: 17.0, ball: false };
 
     /// The default tool table.
     pub const DEFAULTS: [Cutter; 5] = [Cutter::C1x3, Cutter::C1_5x6, Cutter::C2x12, Cutter::C3x17, Cutter::C3_175x17];
 
     pub fn name(self) -> String {
+        if self.ball {
+            return format!("{} ball x {}", crate::gcode::fmt(self.dia), crate::gcode::fmt(self.flute));
+        }
         format!("{} x {}", crate::gcode::fmt(self.dia), crate::gcode::fmt(self.flute))
+    }
+
+    /// Description for the tool change comment.
+    pub fn describe(self) -> String {
+        format!("{} Ø{} flute {}", if self.ball { "ball nose" } else { "endmill" }, crate::gcode::fmt(self.dia), crate::gcode::fmt(self.flute))
     }
 
     pub fn dia(self) -> f64 {
@@ -205,6 +218,44 @@ impl Engraver {
     /// Width of the cut at `depth` below the surface.
     pub fn width_at(self, depth: f64) -> f64 {
         self.tip + 2.0 * depth.max(0.0) * (self.angle.to_radians() / 2.0).tan()
+    }
+}
+
+/// Ball nose end mill: `dia` is the cutting diameter (the ball is dia / 2
+/// in radius), `flute` the flute length.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BallMill {
+    /// Stable identity of the tool-table row (0 = unknown, match by tool number).
+    pub id: u32,
+    pub tool: u32,
+    pub dia: f64,
+    pub flute: f64,
+}
+
+impl Default for BallMill {
+    fn default() -> Self {
+        BallMill::DEFAULTS[2]
+    }
+}
+
+impl BallMill {
+    pub const DEFAULTS: [BallMill; 6] = [
+        BallMill { id: 1, tool: 31, dia: 1.0, flute: 3.0 },
+        BallMill { id: 2, tool: 32, dia: 1.5, flute: 4.5 },
+        BallMill { id: 3, tool: 33, dia: 2.0, flute: 6.0 },
+        BallMill { id: 4, tool: 34, dia: 2.5, flute: 7.5 },
+        BallMill { id: 5, tool: 35, dia: 3.0, flute: 9.0 },
+        BallMill { id: 6, tool: 36, dia: 3.175, flute: 9.5 },
+    ];
+
+    /// The ball nose as a cutter for ops that take either kind (Rough).
+    pub fn cutter(self) -> Cutter {
+        Cutter { id: self.id, tool: self.tool, dia: self.dia, flute: self.flute, ball: true }
+    }
+
+    pub fn name(self) -> String {
+        format!("R{} ball x {}", crate::gcode::fmt(self.dia / 2.0), crate::gcode::fmt(self.flute))
     }
 }
 
@@ -351,6 +402,8 @@ pub struct Settings {
     pub thread_mills: Vec<ThreadMill>,
     /// Tapered engraving bits.
     pub engravers: Vec<Engraver>,
+    /// Ball nose end mills.
+    pub ball_mills: Vec<BallMill>,
 
     /// Pattern given to new Face ops and to new Rough ops' stock facing.
     pub face_pattern: crate::stepmill::FacingPattern,
@@ -385,6 +438,7 @@ impl Default for Settings {
             cutters: Cutter::DEFAULTS.to_vec(),
             thread_mills: ThreadSize::ALL.iter().map(|&t| ThreadMill::default_for(t)).collect(),
             engravers: Engraver::DEFAULTS.to_vec(),
+            ball_mills: BallMill::DEFAULTS.to_vec(),
             face_pattern: crate::stepmill::FacingPattern::Zigzag,
             rough_strategy: crate::stepmill::Strategy::Standard,
             origin_xy: crate::stepmill::OriginXY::BottomLeft,
@@ -407,6 +461,14 @@ impl Settings {
     /// The tool-table entry a group / operation's cutter refers to
     /// (by row id, or by tool number for copies without one).
     pub fn lookup(&self, c: Cutter) -> Option<Cutter> {
+        if c.ball {
+            if c.id != 0 {
+                if let Some(b) = self.ball_mills.iter().find(|b| b.id == c.id) {
+                    return Some(b.cutter());
+                }
+            }
+            return self.ball_mills.iter().find(|b| b.tool == c.tool).map(|b| b.cutter());
+        }
         if c.id != 0 {
             if let Some(t) = self.cutters.iter().find(|t| t.id == c.id) {
                 return Some(*t);
@@ -434,9 +496,19 @@ impl Settings {
         self.engravers.iter().map(|c| c.id).max().unwrap_or(0) + 1
     }
 
-    /// Tool numbers used by all three tables.
+    pub fn new_ball_mill_id(&self) -> u32 {
+        self.ball_mills.iter().map(|c| c.id).max().unwrap_or(0) + 1
+    }
+
+    /// Tool numbers used by all the tables.
     pub fn used_tool_numbers(&self) -> Vec<u32> {
-        self.cutters.iter().map(|c| c.tool).chain(self.thread_mills.iter().map(|t| t.tool)).chain(self.engravers.iter().map(|e| e.tool)).collect()
+        self.cutters
+            .iter()
+            .map(|c| c.tool)
+            .chain(self.thread_mills.iter().map(|t| t.tool))
+            .chain(self.engravers.iter().map(|e| e.tool))
+            .chain(self.ball_mills.iter().map(|b| b.tool))
+            .collect()
     }
 
     /// Fill in missing table entries (older or hand-edited files).
@@ -465,6 +537,15 @@ impl Settings {
                 used.insert(id);
             }
         }
+        let mut used = std::collections::HashSet::new();
+        for k in 0..self.ball_mills.len() {
+            let c = self.ball_mills[k];
+            if c.id == 0 || !used.insert(c.id) {
+                let id = (1..).find(|i| !used.contains(i) && !self.ball_mills.iter().any(|o| o.id == *i)).unwrap();
+                self.ball_mills[k].id = id;
+                used.insert(id);
+            }
+        }
         for (t, tm) in ThreadSize::ALL.iter().zip(self.thread_mills.iter_mut()) {
             if tm.tool == 0 {
                 tm.tool = ThreadMill::default_tool(*t);
@@ -489,6 +570,11 @@ impl Settings {
         for c in &self.cutters {
             if !(c.dia > 0.0 && c.flute > 0.0) {
                 e.push(format!("T{}: diameter and flute length must be > 0", c.tool));
+            }
+        }
+        for b in &self.ball_mills {
+            if !(b.dia > 0.0 && b.flute > 0.0) {
+                e.push(format!("T{}: ball nose diameter and flute length must be > 0", b.tool));
             }
         }
         for b in &self.engravers {
@@ -578,7 +664,7 @@ mod tests {
         assert_eq!((job.groups[0].cutter.tool, job.groups[0].cutter.dia), (8, 2.2));
         // a new row reusing the old number does not steal the group
         let id = job.settings.new_cutter_id();
-        job.settings.cutters.push(Cutter { id, tool: 3, dia: 0.8, flute: 2.0 });
+        job.settings.cutters.push(Cutter { id, tool: 3, dia: 0.8, flute: 2.0, ball: false });
         job.sync_cutters();
         assert_eq!(job.groups[0].cutter.tool, 8);
         assert!(job.settings.tool_issues().is_empty());
@@ -615,12 +701,33 @@ mod engraver_tests {
         let mut s: Settings = serde_json::from_str(r#"{"safe_z": 12.0}"#).unwrap();
         s.normalize();
         assert_eq!(s.engravers, Engraver::DEFAULTS.to_vec());
+        assert_eq!(s.ball_mills.iter().map(|b| b.dia).collect::<Vec<_>>(), vec![1.0, 1.5, 2.0, 2.5, 3.0, 3.175]);
         assert!(s.tool_issues().is_empty());
         s.engravers[0].tool = 1; // clashes with end mill T1
         assert!(s.tool_issues().iter().any(|e| e.contains("T1 is used 2 times")));
         s.engravers[0].tool = 21;
+        s.ball_mills[0].tool = 21; // clashes with engraver T21
+        assert!(s.tool_issues().iter().any(|e| e.contains("T21 is used 2 times")));
+        s.ball_mills[0].tool = 31;
         s.engravers[1].angle = 180.0;
         assert!(!s.tool_issues().is_empty());
+    }
+
+    #[test]
+    fn rough_ops_follow_the_ball_nose_table() {
+        use crate::stepmill::{OpKind, RoughOp, StepOp};
+        let mut job = Job::default();
+        let ball = job.settings.ball_mills[0].cutter();
+        job.step.ops.push(StepOp { enabled: true, kind: OpKind::Rough(RoughOp { cutter: ball, ..Default::default() }) });
+        // same id as end mill 1: must stay a ball nose
+        job.settings.ball_mills[0].dia = 1.2;
+        job.sync_cutters();
+        let OpKind::Rough(r) = &job.step.ops[0].kind else { unreachable!() };
+        assert!(r.cutter.ball && r.cutter.dia == 1.2 && r.cutter.tool == 31);
+        // the flag survives a save; end mills save without it
+        let back: Job = serde_json::from_str(&serde_json::to_string(&job).unwrap()).unwrap();
+        assert_eq!(back.step.ops[0], job.step.ops[0]);
+        assert!(!serde_json::to_string(&Cutter::C1x3).unwrap().contains("ball"));
     }
 
     #[test]

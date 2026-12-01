@@ -345,6 +345,7 @@ impl StepCamApp {
                         OpKind::Pocket(p) => &mut p.start_z,
                         OpKind::Profile(p) => &mut p.start_z,
                         OpKind::Rough(r) => &mut r.start_z,
+                        OpKind::Register(r) => &mut r.start_z,
                         OpKind::Finish(_) | OpKind::Tab(_) | OpKind::Engrave(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => continue,
                     };
                     if (*start - old).abs() < 1e-6 {
@@ -374,6 +375,7 @@ impl StepCamApp {
                     OpKind::Tab(t) => Some(t.top()),
                     OpKind::Engrave(g) => Some(g.z),
                     OpKind::Thread(t) => Some(t.group.start_z),
+                    OpKind::Register(r) => Some(r.start_z),
                     OpKind::Omit(_) | OpKind::Manual(_) => None,
                 })
                 .fold(0.0, f64::max),
@@ -831,6 +833,13 @@ impl StepCamApp {
         self.job.step.ops.insert(at, StepOp { enabled: true, kind: OpKind::Rough(op) });
     }
 
+    fn add_register_op(&mut self) {
+        let Some(stock) = self.stock_box() else { return };
+        let op = register_op(stock, &self.job.settings);
+        // drilled first, while the stock is still held all round
+        self.job.step.ops.insert(0, StepOp { enabled: true, kind: OpKind::Register(op) });
+    }
+
     fn add_finish_op(&mut self) {
         let (Some(model), Some(stock)) = (&self.step_model, self.stock_box()) else { return };
         let op = finish_op(model, stock, &self.job.settings);
@@ -1074,6 +1083,14 @@ impl StepCamApp {
                 self.add_finish_op();
             }
             if ui
+                .add_enabled(have_model, egui::Button::new("➕ Register"))
+                .on_hover_text("Registration holes: 4 x Ø4 helix-bored through the stock on a 100 x 200 rectangle round the job (e.g. dowel pins to flip the stock). Added first in the list")
+                .on_disabled_hover_text("Import a STEP model first")
+                .clicked()
+            {
+                self.add_register_op();
+            }
+            if ui
                 .button("➕ Manual")
                 .on_hover_text("A hand-written G-code program (no model needed): pick one of the job's programs in its details, or a new one, edited on the Manual tab")
                 .clicked()
@@ -1089,6 +1106,7 @@ impl StepCamApp {
             }
         });
         let s = self.step_settings();
+        let part_box = self.step_model.as_ref().map(|m| (m.min, m.max));
         let ops = &mut self.job.step.ops;
         if ops.is_empty() {
             ui.weak("Right-click a flat surface (Face / Pocket / Engrave text) or an edge (Pocket / Profile / Add mill tab) in the 3D view.");
@@ -1100,7 +1118,16 @@ impl StepCamApp {
             .filter_map(|o| if let OpKind::Tab(t) = &o.kind { Some(t.top()) } else { None })
             .fold(f64::NEG_INFINITY, f64::max);
         let n = ops.len();
-        let finish_warn = stepmill::op_warnings(ops, &s);
+        let mut finish_warn = stepmill::op_warnings(ops, &s);
+        if let Some((lo, hi)) = part_box {
+            for (k, o) in ops.iter().enumerate() {
+                if let OpKind::Register(r) = &o.kind {
+                    if o.enabled && r.hits_part(lo, hi) {
+                        finish_warn.push((k, "a registration hole is inside the part's footprint: space them wider or move the centre".into()));
+                    }
+                }
+            }
+        }
         let progs = manualview::programs(ops);
         let mut action = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1144,7 +1171,7 @@ impl StepCamApp {
                                 .on_hover_text("The program this op runs. Ops with the same program run the same code: editing it changes them all. A program no op runs any more is dropped.");
                             });
                         }
-                        op_params(ui, i, &mut op.kind, &s.cutters, &s.engravers);
+                        op_params(ui, i, &mut op.kind, &s.cutters, &s.engravers, &s.ball_mills);
                         if matches!(op.kind, OpKind::Manual(_)) && ui.button("✏ Edit on the Manual tab").clicked() {
                             action = Some(OpAction::EditManual(i));
                         }
@@ -1344,6 +1371,41 @@ impl StepCamApp {
                 let last = s.cutters.last().copied().unwrap_or(Cutter::C3x17);
                 let id = s.new_cutter_id();
                 s.cutters.push(Cutter { id, tool, ..last });
+            }
+
+            ui.add_space(12.0);
+            ui.heading("Ball nose end mills");
+            ui.weak("Round-ended cutters for 3D surfaces and fillets. Programs that call them (e.g. in the Manual tab) are simulated with the ball shape.");
+            let mut remove = None;
+            egui::Grid::new("ball_mills").striped(true).num_columns(5).spacing([16.0, 4.0]).show(ui, |ui| {
+                for h in ["Tool", "Ø", "Flute length", "", ""] {
+                    ui.strong(h);
+                }
+                ui.end_row();
+                for (k, b) in s.ball_mills.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label("T");
+                        ui.add(egui::DragValue::new(&mut b.tool).range(1..=999).speed(0.1));
+                    });
+                    ui.add(egui::DragValue::new(&mut b.dia).range(0.01..=100.0).speed(0.01).max_decimals(3).suffix(" mm"))
+                        .on_hover_text("Cutting diameter; the ball radius is half of it");
+                    ui.add(egui::DragValue::new(&mut b.flute).range(0.01..=500.0).speed(0.1).max_decimals(3).suffix(" mm"));
+                    ui.weak(b.name());
+                    if ui.small_button("🗑").on_hover_text("Remove from the tool table").clicked() {
+                        remove = Some(k);
+                    }
+                    ui.end_row();
+                }
+            });
+            if let Some(k) = remove {
+                s.ball_mills.remove(k);
+            }
+            if ui.button("➕ Add ball nose").clicked() {
+                let used = s.used_tool_numbers();
+                let tool = (31..).chain(1..).find(|n| !used.contains(n)).unwrap();
+                let last = s.ball_mills.last().copied().unwrap_or_default();
+                let id = s.new_ball_mill_id();
+                s.ball_mills.push(model::BallMill { id, tool, ..last });
             }
 
             ui.add_space(12.0);
@@ -1896,6 +1958,11 @@ fn refresh_ops(ops: &mut [StepOp], model: &step::Model, old: &step::Placement, n
             },
             OpKind::Rough(_) | OpKind::Finish(_) => {} // re-synced from the model every frame
             OpKind::Manual(_) => {} // in program coordinates
+            // the pattern moves with the part
+            OpKind::Register(r) => {
+                let c = new.point(old.inv_point([r.centre[0], r.centre[1], 0.0]));
+                r.centre = [c[0], c[1]];
+            }
             // typed locations (no model holes): left as they are
             OpKind::Thread(t) if t.faces.is_empty() => {}
             OpKind::Thread(t) => {
@@ -2107,6 +2174,25 @@ fn pick_holes(model: &step::Model, fi: usize, sel_faces: &[usize]) -> HolePick {
 
 /// Roughing for the whole part in `stock`, with the cutter nearest the
 /// default Ø from the tool table.
+/// Registration holes: four Ø4 holes 100 x 200 apart round the stock's
+/// centre, through the stock (plus the overcut), with the largest end mill
+/// that leaves room in the hole.
+fn register_op(stock: ([f64; 3], [f64; 3]), settings: &Settings) -> stepmill::RegisterOp {
+    let (smin, smax) = stock;
+    let d = stepmill::RegisterOp::default();
+    let mut ends: Vec<Cutter> = settings.cutters.clone();
+    ends.sort_by(|a, b| a.dia.total_cmp(&b.dia));
+    let cutter = ends.iter().rev().copied().find(|c| c.dia <= d.dia * 0.8).or_else(|| ends.first().copied()).unwrap_or(Cutter::C1x3);
+    stepmill::RegisterOp {
+        cutter,
+        centre: [(smin[0] + smax[0]) / 2.0, (smin[1] + smax[1]) / 2.0],
+        start_z: smax[2],
+        z: smin[2] - settings.overcut.max(0.0),
+        ramp_angle: settings.ramp_angle,
+        ..d
+    }
+}
+
 fn rough_op(model: &step::Model, stock: ([f64; 3], [f64; 3]), settings: &Settings) -> RoughOp {
     let (smin, smax) = stock;
     let mut op = RoughOp {
@@ -2491,10 +2577,23 @@ fn overcut_num(ui: &mut egui::Ui, label: &str, depth: &mut f64, hover: &str) {
 }
 
 fn cutter_combo(ui: &mut egui::Ui, i: usize, c: &mut Cutter, cutters: &[Cutter]) {
+    cutter_combo_with(ui, i, c, cutters, &[]);
+}
+
+/// Tool picker with end mills and, when given, ball noses below them.
+fn cutter_combo_with(ui: &mut egui::Ui, i: usize, c: &mut Cutter, cutters: &[Cutter], balls: &[model::BallMill]) {
     ui.label("Tool");
     egui::ComboBox::from_id_salt(("step_cutter", i)).selected_text(format!("T{} {}", c.tool, c.name())).show_ui(ui, |ui| {
         for &k in cutters {
             ui.selectable_value(c, k, format!("T{} {}", k.tool, k.name()));
+        }
+        if !balls.is_empty() {
+            ui.separator();
+            for b in balls {
+                let k = b.cutter();
+                ui.selectable_value(c, k, format!("T{} {}", k.tool, k.name()))
+                    .on_hover_text("Ball nose: cleared like an end mill of the same Ø; leaves scallops on floors and a fillet of its radius at the foot of walls");
+            }
         }
     });
     ui.end_row();
@@ -2531,7 +2630,7 @@ fn facing_combo(ui: &mut egui::Ui, id: impl std::hash::Hash, label: &str, p: &mu
 }
 
 /// Parameter editor for one operation.
-fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter], engravers: &[model::Engraver]) {
+fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter], engravers: &[model::Engraver], balls: &[model::BallMill]) {
     egui::Grid::new(("op_params", i)).num_columns(2).spacing([10.0, 3.0]).show(ui, |ui| match kind {
         OpKind::Face(f) => {
             cutter_combo(ui, i, &mut f.cutter, cutters);
@@ -2641,7 +2740,7 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             ui.end_row();
         }
         OpKind::Rough(r) => {
-            cutter_combo(ui, i, &mut r.cutter, cutters);
+            cutter_combo_with(ui, i, &mut r.cutter, cutters, balls);
             ui.label("Strategy");
             let was = r.strategy;
             egui::ComboBox::from_id_salt(("rough_strategy", i))
@@ -2870,6 +2969,26 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             let mut deg = t.angle.to_degrees();
             num(ui, "Direction", &mut deg, 0.5, "°", "Tangent of the edge at the clicked point");
             t.angle = deg.to_radians();
+        }
+        OpKind::Register(r) => {
+            cutter_combo(ui, i, &mut r.cutter, cutters);
+            num(ui, "Hole Ø", &mut r.dia, 0.05, " mm", "Bored with a helix, then a flat revolution at the bottom");
+            num(ui, "Spacing X", &mut r.width, 1.0, " mm", "Centre to centre in X");
+            num(ui, "Spacing Y", &mut r.length, 1.0, " mm", "Centre to centre in Y");
+            ui.label("Centre");
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut r.centre[0]).speed(0.5).max_decimals(3).prefix("X "));
+                ui.add(egui::DragValue::new(&mut r.centre[1]).speed(0.5).max_decimals(3).prefix("Y "));
+            })
+            .response
+            .on_hover_text("Middle of the rectangle (model coordinates; default: the stock centre)");
+            ui.end_row();
+            num(ui, "Start Z", &mut r.start_z, 0.1, " mm", "Top of the holes (default: the stock top)");
+            num(ui, "Bottom Z", &mut r.z, 0.1, " mm", "Bottom of the holes (default: through the stock by the overcut)");
+            num(ui, "Ramp angle", &mut r.ramp_angle, 0.1, "°", "Helix descent angle");
+            ui.label("Holes");
+            ui.label(r.holes().iter().map(|h| format!("({}, {})", gcode::fmt(h[0]), gcode::fmt(h[1]))).collect::<Vec<_>>().join(" "));
+            ui.end_row();
         }
         OpKind::Manual(m) => {
             let flat = m.flat();

@@ -217,14 +217,27 @@ impl Writer {
 
 /// Helically bore one hole at (cx, cy).
 fn bore_hole(w: &mut Writer, s: &Settings, g: &ThreadGroup, cx: f64, cy: f64) {
-    let tool = g.cutter.dia();
-    let depth = g.hole_depth();
-    let top = g.start_z;
-    let clear = top + s.clearance;
+    w.line(format!("(bore {} hole X{} Y{} Ø{} from Z{} depth {} at {} deg)", g.thread.name(), fmt(cx), fmt(cy), fmt(g.thread.hole_dia()), fmt(g.start_z), fmt(g.hole_depth()), fmt(g.ramp_angle)));
+    helix_bore(w, s, Bore { tool_dia: g.cutter.dia(), hole_dia: g.thread.hole_dia(), top: g.start_z, depth: g.hole_depth(), ramp_angle: g.ramp_angle }, cx, cy);
+}
 
-    w.line(format!("(bore {} hole X{} Y{} Ø{} from Z{} depth {} at {} deg)", g.thread.name(), fmt(cx), fmt(cy), fmt(g.thread.hole_dia()), fmt(top), fmt(depth), fmt(g.ramp_angle)));
-    for pr in bore_rings(g.thread.hole_dia(), tool, s.bore_stepover_pct) {
-        let turns = helix_turns(depth, pr, g.ramp_angle);
+/// A plain helically bored hole.
+#[derive(Clone, Copy, Debug)]
+pub struct Bore {
+    pub tool_dia: f64,
+    pub hole_dia: f64,
+    /// Z where the hole starts.
+    pub top: f64,
+    pub depth: f64,
+    /// Helix descent angle (degrees).
+    pub ramp_angle: f64,
+}
+
+fn helix_bore(w: &mut Writer, s: &Settings, b: Bore, cx: f64, cy: f64) {
+    let (top, depth) = (b.top, b.depth);
+    let clear = top + s.clearance;
+    for pr in bore_rings(b.hole_dia, b.tool_dia, s.bore_stepover_pct) {
+        let turns = helix_turns(depth, pr, b.ramp_angle);
         let sx = cx + pr;
         w.line(format!("G0 X{} Y{}", fmt(sx), fmt(cy)));
         w.line(format!("G0 Z{}", fmt(clear)));
@@ -239,6 +252,16 @@ fn bore_hole(w: &mut Writer, s: &Settings, g: &ThreadGroup, cx: f64, cy: f64) {
         w.line(format!("G1 X{} Y{}", fmt(cx), fmt(cy)));
         w.line(format!("G0 Z{}", fmt(clear)));
     }
+}
+
+/// Helical boring of plain holes at `locs` (nearest next, no tool change).
+pub fn helix_bore_code(s: &Settings, b: Bore, locs: &[(f64, f64)]) -> String {
+    let mut w = Writer { out: String::new() };
+    for (x, y) in hole_order(locs) {
+        w.line(format!("(bore X{} Y{} Ø{} from Z{} depth {} at {} deg)", fmt(x), fmt(y), fmt(b.hole_dia), fmt(b.top), fmt(b.depth), fmt(b.ramp_angle)));
+        helix_bore(&mut w, s, b, x, y);
+    }
+    w.out
 }
 
 /// Number of full helix revolutions needed to descend `depth` on a circle of

@@ -165,6 +165,19 @@ class StepCamTests(unittest.TestCase):
             job.generate(str(self.out / "e.nc"))
         self.assertIn("line 1", str(cm.exception))
 
+    def test_register_holes(self):
+        job = Job(plate())
+        job.register(hole_dia=4, spacing_x=100, spacing_y=200)
+        res = job.generate(str(self.out / "r.nc"))
+        self.assertTrue(res.ops[0]["label"].startswith("Register 4 x"), res.ops)
+        self.assertEqual(res.gcode.count("(bore X"), 4)
+        self.assertFalse(any("footprint" in w for w in res.warnings), res.warnings)
+        # holes on the part are warned about
+        job = Job(plate())
+        job.register(width=10, length=10)
+        res = job.generate(str(self.out / "r2.nc"))
+        self.assertTrue(any("footprint" in w for w in res.warnings), res.warnings)
+
     def test_adaptive_defaults_to_a_20_percent_stepover(self):
         part = plate()
         job = Job(part, stock=(4, 4, 1))

@@ -63,6 +63,7 @@ _ALIASES = {
     "face": {**_COMMON, "extra": "overlap", "extra_past_outline": "overlap"},
     "pocket": {**_COMMON, "finish_allowance": "finish", "floor_z": "z", "bottom_z": "z", "islands": "keep_islands"},
     "profile": {**_COMMON, "bottom_z": "z"},
+    "register": {"bottom_z": "z", "center": "centre", "hole_dia": "dia", "spacing_x": "width", "spacing_y": "length"},
     "engrave": {"align": "h_align", "valign": "v_align", "dx": "x", "dy": "y"},
     "thread": {"descent_angle": "ramp_angle", "thread_length": "length", "hole_start_z": "start_z"},
     "tab": {"height": "z_height", "along": "width", "across": "depth"},
@@ -302,8 +303,8 @@ class Job:
     def rough(self, *, enabled: bool = True, **params) -> "Job":
         """Rough the whole part layer by layer (Rough on the Step Milling tab).
 
-        tool, layer_height, stepover (%), stock_to_leave, feed, speed,
-        ramp_angle, entry ("helix" / "zigzag" / "plunge"), strategy
+        tool (an end mill or a ball nose tool number), layer_height,
+        stepover (%), stock_to_leave, feed, speed, ramp_angle, entry ("helix" / "zigzag" / "plunge"), strategy
         ("standard" / "adaptive" / "mixed": trochoids only on the outermost
         loop, standard passes elsewhere), start_z, bottom_z, overcut (Z offset of
         the last layer from bottom_z, default -0.5 from the settings: 0.5 mm
@@ -316,6 +317,19 @@ class Job:
         chamfers are still cleared).
         """
         return self._add("rough", [], params, enabled=enabled)
+
+    def register(self, *, enabled: bool = True, **params) -> "Job":
+        """Registration holes (Register on the Step Milling tab): four holes
+        helix-bored with an end mill on a rectangle round the job, e.g. for
+        dowel pins to flip the stock over.
+
+        tool (end mill, default the largest up to 0.8 x the hole), dia
+        (default 4), width / length (X / Y spacing centre to centre, default
+        100 x 200), centre ([x, y], default the stock centre), start_z
+        (default the stock top), bottom_z (default through the stock by the
+        overcut), ramp_angle. A hole on the part gives a warning.
+        """
+        return self._add("register", [], params, enabled=enabled)
 
     def manual(self, code: str, *, name: str = "Manual program", enabled: bool = True) -> "Job":
         """A hand-written G-code program (a Manual op, as on the Manual tab),
