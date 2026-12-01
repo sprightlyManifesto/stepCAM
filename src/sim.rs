@@ -884,8 +884,78 @@ mod tests {
         let part = sim.map.surface_of(top_tris(&model));
         let worst = sim.map.z.iter().zip(&part).filter(|(_, p)| !p.is_nan()).map(|(z, p)| p - z).fold(0f32, f32::max);
         assert!(worst < 0.07, "gouge {worst}");
-        // only Rough ops take a ball nose
-        let fin = StepOp { enabled: true, kind: OpKind::Finish(RoughOp { cutter: ball, ..Default::default() }) };
-        assert!(validate(&fin, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("only Rough ops")));
+        // only Rough and Finish ops take a ball nose
+        let face = StepOp { enabled: true, kind: OpKind::Face(FaceOp { cutter: ball, ..Default::default() }) };
+        assert!(validate(&face, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("only Rough and Finish ops")));
+    }
+}
+
+#[cfg(test)]
+mod ball_rough_tests {
+    use super::*;
+    use crate::model::Settings;
+    use crate::stepmill::*;
+    use std::time::Duration;
+
+    /// Roughs cylinder.step (Ø5 lying along Y) with the Ø2 ball nose; most
+    /// material left on the part, and the worst gouge.
+    fn rough_cylinder(as_ball: bool) -> (f32, f32) {
+        cut_cylinder(as_ball, false)
+    }
+
+    /// The same, with a Finish (same ball nose) after the rough when `finish`.
+    fn cut_cylinder(as_ball: bool, finish: bool) -> (f32, f32) {
+        let model = crate::step::parse_model(include_str!("../testdata/cylinder.step")).unwrap();
+        let (smin, smax) = Stock { x: 4.0, y: 4.0, z: 1.0, ..Default::default() }.bounds(model.min, model.max);
+        let mut s = Settings { safe_z: 25.0, ..Default::default() };
+        s.ball_mills[2].flute = 30.0;
+        let mut c = s.ball_mills[2].cutter();
+        // (false: offset as if it were an end mill, as it was before)
+        c.ball = as_ball;
+        let op = RoughOp { cutter: c, start_z: smax[2], bottom_z: model.min[2], faces: rough_faces(&model), stock_region: [smin[0], smin[1], smax[0], smax[1]], ..Default::default() };
+        let mut ops = vec![StepOp { enabled: true, kind: OpKind::Rough(op.clone()) }];
+        if finish {
+            let fin = RoughOp { layer_height: 0.1, ..op };
+            let st = StepOp { enabled: true, kind: OpKind::Finish(fin) };
+            assert!(validate(&st, &s, f64::NEG_INFINITY).is_empty(), "{:?}", validate(&st, &s, f64::NEG_INFINITY));
+            ops.push(st);
+        }
+        let job = StepJob { ops, ..Default::default() };
+        let code = generate(&job, &s).unwrap();
+        let mut sim = Sim::new(Program::parse(&code, &s), smin, smax, 300);
+        while !sim.seek(f64::INFINITY, Duration::from_secs(30)) {}
+        assert!(sim.prog.tools.iter().all(|t| matches!(t.shape, Shape::Ball { .. })));
+        let part = sim.map.surface_of(top_tris(&model));
+        let on = || sim.map.z.iter().zip(&part).filter(|(_, p)| !p.is_nan());
+        if finish {
+            // thickness left normal to the surface: out from the axis (X0 Z0)
+            let m = &sim.map;
+            let radial = (0..m.nx * m.ny)
+                .filter(|&k| !part[k].is_nan())
+                .map(|k| {
+                    let x = m.centre(k % m.nx, k / m.nx)[0];
+                    (x.hypot(m.z[k] as f64) - 2.5).max(0.0) as f32
+                })
+                .fold(0f32, f32::max);
+            return (radial, on().map(|(z, p)| p - z).fold(0f32, f32::max));
+        }
+        (on().map(|(z, p)| z - p).fold(0f32, f32::max), on().map(|(z, p)| p - z).fold(0f32, f32::max))
+    }
+
+    #[test]
+    fn ball_nose_roughing_follows_a_curved_side() {
+        let (left_flat, _) = rough_cylinder(false);
+        let (left, gouge) = rough_cylinder(true);
+        // offsetting by the ball's own width gets it down the curve
+        assert!(left < left_flat - 0.4, "left {left}, offset as an end mill {left_flat}");
+        assert!(gouge < 0.07, "gouge {gouge}");
+    }
+
+    #[test]
+    fn ball_nose_finish_follows_a_curved_side() {
+        // (measured out from the axis: the most left normal to the surface)
+        let (left, gouge) = cut_cylinder(true, true);
+        assert!(left < 0.15, "left {left} after the finish");
+        assert!(gouge < 0.07, "gouge {gouge}");
     }
 }

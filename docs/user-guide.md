@@ -186,7 +186,7 @@ Every operation has a **Tool** (from the tool table), **Feed** (mm/min) and **Sp
 - **Order:** each area is cut all the way down before the next: the band round the outside through all its layers, then each pocket, step or hole in turn. A layer is cut only once the cuts above it are done. Going down an area, the tool stays on the floor it has just cleared: it feeds across to the next layer's start, or goes straight down where it stands, instead of lifting out. Moves to another area travel 0.5 mm above the deepest layer cleared all along the way, and go up to the retract height only when no layer is clear.
 - **Stock facing:** if the stock is taller than the part, roughing first faces it down to the part top (plus stock to leave) over the same band. The row shows the Z range, or *none*. **Facing** picks its pattern, as for the Face op (see Face below). Except with Spiral, a lap round the band's edge follows the facing.
 - **Slopes and curves:** sloped and curved surfaces (fillets, chamfers, domes) are followed. They are roughed down in steps, and the outline steps in and out with them.
-- **Tool:** an end mill, or a ball nose from the ball nose table (listed below the end mills). A ball nose clears the same areas as an end mill of the same Ø: its paths are offset by the full radius, so it never cuts into the part. It leaves scallops between passes on floors and a fillet of its radius at the foot of each wall. A Finish after it allows for that fillet when it rapids down. Only Rough ops take a ball nose; the others show an error.
+- **Tool:** an end mill, or a ball nose from the ball nose table (listed below the end mills). With a ball nose, each layer's paths allow for the ball's round end: on sloped and curved surfaces (a cylinder lying on its side, fillets, domes) it gets in closer than an end mill of the same Ø, without cutting into the part. It still leaves steps between layers, so use a smaller **Layer height** to follow curves more closely. It also leaves scallops between passes on floors, and a fillet of its radius at the foot of vertical walls. A Finish after it allows for that fillet when it rapids down. Only Rough and Finish ops take a ball nose; the others show an error.
 - **Layer height:** the spacing of the layers. Extra layers are added at every flat floor and at the top and foot of every sloped or curved surface, so each one is roughed to its depth.
 - **Stepover:** % of the cutter Ø between passes.
 - **Stock to leave:** left on all walls and floors for finishing operations. The default is 0.
@@ -211,7 +211,7 @@ Roughing sees the part from above, so undercuts can't be reached. Hops between c
 
 - **Z step:** the height between laps, 0.1 mm by default. Extra laps are added at every flat floor and at the top and foot of every slope, as for Rough.
 - **Stock to leave:** left on the walls. The default 0 cuts them to size.
-- **Tool, Feed, Speed.**
+- **Tool, Feed, Speed.** The tool can be a ball nose. Its laps allow for the round end, as in Rough, so with a fine Z step it follows sloped and curved surfaces (a cylinder on its side, fillets, domes) closely: within about 0.1 mm on a Ø5 cylinder with a Ø2 ball at 0.1 mm steps. A ball nose can't reach into the corner at the foot of a vertical wall, so it leaves a fillet of its radius there.
 - **Warning:** a Finish with no enabled Rough above it in the list shows "⚠ no Rough op before this Finish". It would meet the full stock everywhere except the walls.
 
 Slopes and curves are finished in Z steps, so they are left with cusps up to the step height. Curved walls keep the 0.06 mm margin that roughing also keeps from them to cover the model mesh. Each wall is finished all the way down before the next, and its laps on consecutive layers are joined by a short feed. Moves to another wall go up to the retract height, then come back down to one roughing layer above the lap (or to the Finish's Start Z without a Rough before it).
@@ -327,6 +327,7 @@ Untick the thread item and the hole is cut by the other operations again. Mill t
 - **Tool:** an end mill smaller than the hole. The default is the largest one up to 0.8 × the hole Ø: the 3.175 mm cutter for Ø4.
 - **Depth:** from **Start Z** (the stock top, which it follows) to **Bottom Z**. By default it goes through the stock by the overcut, into the spoilboard.
 - **Copies:** with several copies on the Nest tab, there is one set of holes, centred on the copies.
+- **Simulator:** holes outside the stock are still shown. The simulated stock grows to take them in, 5 mm past the holes, as a sheet the stock's height. With a stock model, the extra area is flat at the stock top.
 - **Warning:** "⚠ a registration hole is inside the part's footprint" if a hole would cut into the part's bounding box. Space the holes wider or move the centre.
 
 ### Mill tabs
@@ -633,7 +634,7 @@ Tool numbers must be unique across all the tables. Groups and operations follow 
 
 - **Milling cutters (end mills):** tool number, **Cutter Ø** and **Flute length**. **➕ Add cutter** adds one. The defaults are T1 to T5: 1×3, 1.5×6, 2×12, 3×17 and 3.175×17.
 - **Thread mills (single profile):** one for each thread size, with tool number, Ø (it must be smaller than the hole) and **Reach**. The defaults are T11 to T16 for M2 to M6.
-- **Ball nose end mills:** tool number, **Ø** (the ball radius is half of it) and **Flute length**. **➕ Add ball nose** adds one. The defaults are T31 to T36: Ø1, 1.5, 2, 2.5, 3 and 3.175, with flutes three times the diameter (9.5 for Ø3.175). Rough ops can use them (see Rough); Manual programs can call them too. Both get a `ball nose` tool comment and are simulated with a round end.
+- **Ball nose end mills:** tool number, **Ø** (the ball radius is half of it) and **Flute length**. **➕ Add ball nose** adds one. The defaults are T31 to T36: Ø1, 1.5, 2, 2.5, 3 and 3.175, with flutes three times the diameter (9.5 for Ø3.175). Rough and Finish ops can use them (see Rough and Finish); Manual programs can call them too. Both get a `ball nose` tool comment and are simulated with a round end.
 - **Engraving bits (tapered):** tool number, **Included angle** (the full angle of the cone), **Tip flat Ø** and **Max depth**. **➕ Add engraving bit** adds one. The defaults are T21 to T23: 30°, 60° and 90°, with 0.1, 0.2 and 0.3 mm tips.
 
 **⭐ Save as app defaults** saves the settings and tool tables to `~/.config/stepcam/settings.json` (`%APPDATA%\stepcam\settings.json` on Windows). The app starts with them, so your tool table and the defaults above are in place for every new job. A job you open still brings its own settings. **Reset all settings to defaults** puts everything back to the built-in values. Save as app defaults again afterwards to make that stick.

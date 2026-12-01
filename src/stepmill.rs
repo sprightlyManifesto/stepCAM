@@ -820,6 +820,33 @@ impl Default for RegisterOp {
     }
 }
 
+/// Where Register op `r`'s rectangle is centred when the job is cut on
+/// `copies`: the middle of the copies' centres.
+pub fn register_centre(r: &RegisterOp, copies: &[Placed]) -> P2 {
+    if copies.is_empty() {
+        return r.centre;
+    }
+    let n = copies.len() as f64;
+    copies.iter().map(|o| o.apply(r.centre)).fold([0.0, 0.0], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n])
+}
+
+/// XY box (min, max) round every enabled Register op's holes on `copies`,
+/// with `margin` beyond the hole edges (None: no register holes).
+pub fn register_extent(job: &StepJob, copies: &[Placed], margin: f64) -> Option<(P2, P2)> {
+    let mut out: Option<(P2, P2)> = None;
+    for o in job.ops.iter().filter(|o| o.enabled) {
+        let OpKind::Register(r) = &o.kind else { continue };
+        let placed = RegisterOp { centre: register_centre(r, copies), ..r.clone() };
+        let e = r.dia / 2.0 + margin;
+        for h in placed.holes() {
+            let (lo, hi) = out.get_or_insert(([h[0] - e, h[1] - e], [h[0] + e, h[1] + e]));
+            *lo = [lo[0].min(h[0] - e), lo[1].min(h[1] - e)];
+            *hi = [hi[0].max(h[0] + e), hi[1].max(h[1] + e)];
+        }
+    }
+    out
+}
+
 impl RegisterOp {
     /// The four hole centres (model XY), anticlockwise from the bottom left.
     pub fn holes(&self) -> [P2; 4] {
@@ -2948,6 +2975,34 @@ pub fn rough_geom(op: &RoughOp) -> Result<RoughGeom, String> {
     .map_err(|_| "could not work out the part outline".to_string())
 }
 
+/// Height samples over the tip of a ball nose for [`ball_keep`].
+const BALL_SAMPLES: usize = 8;
+
+/// The material a ball nose of radius `r` with its tip at `z` must keep a
+/// full radius away from (as an end mill would): at each height h over the
+/// tip the ball is only sqrt(r² - (r - h)²) wide, so the part above z + h
+/// is shrunk by what the ball lacks there. Heights are sampled by angle
+/// round the ball; each band [h_k, h_k+1] takes the slice at its bottom
+/// (the most material) and the ball's width at its top (the widest), so
+/// the tool never reaches into the part between samples.
+fn ball_keep(r: f64, z: f64, keep_at: impl Fn(f64) -> geo::MultiPolygon<f64>) -> geo::MultiPolygon<f64> {
+    let h = |k: usize| r * (1.0 - (k as f64 / BALL_SAMPLES as f64 * std::f64::consts::FRAC_PI_2).cos());
+    let rho = |k: usize| r * (k as f64 / BALL_SAMPLES as f64 * std::f64::consts::FRAC_PI_2).sin();
+    let parts: Vec<geo::Polygon<f64>> = (0..BALL_SAMPLES)
+        .flat_map(|k| {
+            let m = keep_at(z + h(k));
+            // (offset_multi shrinks for d > 0)
+            let shrink = r - rho(k + 1);
+            if shrink < 1e-9 {
+                m.0
+            } else {
+                offset_multi(&m, shrink).0
+            }
+        })
+        .collect();
+    union_tree(parts)
+}
+
 /// Work out layer `z`. The part's outside profile (all faces seen from
 /// above, holes filled) grown so the tool centre reaches half a tool diameter
 /// past it bounds the clearing; material is every face above the layer (less
@@ -2963,25 +3018,25 @@ pub fn rough_layer_in(op: &RoughOp, geom: &RoughGeom, z: f64) -> Result<RoughLay
     use geo::BooleanOps;
     let a = op.allowance.max(0.0);
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // material at this layer: flat faces above it, and the part of each
+        // material at height zz: flat faces above it, and the part of each
         // sloped / curved face that is above it
-        let zc = z - a + 1e-6;
-        let mut polys: Vec<geo::Polygon<f64>> = vec![];
-        for (f, full) in op.faces.iter().zip(&geom.full) {
-            if f.z <= zc {
-                continue;
+        let keep_at = |zz: f64| {
+            let zc = zz - a + 1e-6;
+            let mut polys: Vec<geo::Polygon<f64>> = vec![];
+            for (f, full) in op.faces.iter().zip(&geom.full) {
+                if f.z <= zc {
+                    continue;
+                }
+                if f.tris.is_empty() || f.low() > zc {
+                    polys.extend(full.0.iter().cloned());
+                } else if f.curved {
+                    polys.extend(mesh_above(&f.tris, zc));
+                } else {
+                    polys.extend(clip_face(&f.outer, &f.holes, &f.tris, zc, false).0);
+                }
             }
-            if f.tris.is_empty() || f.low() > zc {
-                polys.extend(full.0.iter().cloned());
-            } else if f.curved {
-                polys.extend(mesh_above(&f.tris, zc));
-            } else {
-                polys.extend(clip_face(&f.outer, &f.holes, &f.tris, zc, false).0);
-            }
-        }
-        // mesh slices have many tiny edges: simplify (within less than MESH_GROW),
-        // and fill pinholes left between mesh pieces (material either side)
-        let keep = {
+            // mesh slices have many tiny edges: simplify (within less than MESH_GROW),
+            // and fill pinholes left between mesh pieces (material either side)
             use geo::Simplify;
             let k = union_tree(polys).simplify(&MESH_SIMPLIFY);
             geo::MultiPolygon::new(
@@ -2993,6 +3048,7 @@ pub fn rough_layer_in(op: &RoughOp, geom: &RoughGeom, z: f64) -> Result<RoughLay
                     .collect(),
             )
         };
+        let keep = if op.cutter.ball { ball_keep(op.cutter.dia() / 2.0, z, keep_at) } else { keep_at(z) };
         let (cut, limit) = if op.inside_only {
             // inside only: the material inside the outline (less slivers),
             // with tool centres up to a radius past it - so a chamfer or
@@ -3752,7 +3808,7 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
                 e.push(format!("T{} is not in the tool table", c.tool));
             }
             if c.ball {
-                e.push(format!("T{} is a ball nose: only Rough ops can use one", c.tool));
+                e.push(format!("T{} is a ball nose: only Rough and Finish ops can use one", c.tool));
             }
             if !(r.dia > c.dia() + 1e-9) {
                 e.push(format!("cutter Ø{} must be smaller than the hole Ø{}", fmt(c.dia()), fmt(r.dia)));
@@ -3788,8 +3844,8 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
     if s.lookup(cutter).is_none() {
         e.push(format!("T{} is not in the tool table", cutter.tool));
     }
-    if cutter.ball && !matches!(op.kind, OpKind::Rough(_)) {
-        e.push(format!("T{} is a ball nose: only Rough ops can use one", cutter.tool));
+    if cutter.ball && !matches!(op.kind, OpKind::Rough(_) | OpKind::Finish(_)) {
+        e.push(format!("T{} is a ball nose: only Rough and Finish ops can use one", cutter.tool));
     }
     if start <= floor + 1e-9 {
         e.push(format!("start Z {} must be above the surface Z {}", fmt(start), fmt(floor)));
@@ -3991,9 +4047,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
         // registration holes: once round the whole job (centred on the
         // copies' centres when there are several)
         if let OpKind::Register(r) = &op.kind {
-            let n = offsets.len() as f64;
-            let c = offsets.iter().map(|o| o.apply(r.centre)).fold([0.0, 0.0], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n]);
-            let placed = RegisterOp { centre: c, ..r.clone() };
+            let placed = RegisterOp { centre: register_centre(r, offsets), ..r.clone() };
             let locs: Vec<(f64, f64)> = placed.holes().iter().map(|h| (h[0], h[1])).collect();
             w.line(String::new());
             w.change(s, r.cutter.tool_number(), &r.cutter.describe(), s.spindle_rpm);

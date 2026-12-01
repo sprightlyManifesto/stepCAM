@@ -685,7 +685,12 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
         }
         OpKind::Finish(mut o) => {
             if let Some(t) = &tool {
-                o.cutter = cutter(t)?;
+                // Finish also takes a ball nose
+                let n = t.as_u64().unwrap_or(0) as u32;
+                o.cutter = match s.ball_mills.iter().find(|b| b.tool == n) {
+                    Some(b) => b.cutter(),
+                    None => cutter(t).map_err(|e| format!("{e} or ball nose"))?,
+                };
             }
             let faces = o.faces.clone();
             let mut n: crate::stepmill::RoughOp = merge(&o, &p, "finish")?;

@@ -71,6 +71,11 @@ pub struct Inputs<'a> {
     /// Step milling stock model (triangles), when the stock is one: the
     /// simulation starts from its shape (on every copy, for the nest).
     pub stock_tris: Option<&'a [[P3; 3]]>,
+    /// Stock model only: flat stock (model coordinates, not copied) round
+    /// it out to the stock box, where that was grown to take in holes
+    /// outside it (registration holes).
+    pub step_fill: &'a [[P3; 3]],
+    pub nest_fill: &'a [[P3; 3]],
 }
 
 /// Comparison with the model: worst gouge, cells gouged, most stock left.
@@ -290,9 +295,10 @@ impl SimTab {
         let mut sim = Sim::new(prog, lo, hi, self.detail.cells());
         if let (false, Some(tris)) = (self.custom_stock, inp.stock_tris) {
             match self.source {
-                Source::Step => sim = sim.with_stock(tris),
+                Source::Step => sim = sim.with_stock(&[tris, inp.step_fill].concat()),
                 Source::Nest => {
-                    let all: Vec<[P3; 3]> = inp.nest_copies.iter().flat_map(|c| tris.iter().map(move |t| t.map(|p| c.apply3(p)))).collect();
+                    let mut all: Vec<[P3; 3]> = inp.nest_copies.iter().flat_map(|c| tris.iter().map(move |t| t.map(|p| c.apply3(p)))).collect();
+                    all.extend_from_slice(inp.nest_fill);
                     sim = sim.with_stock(&all);
                 }
                 Source::File => {}
@@ -1074,7 +1080,7 @@ mod tests {
         let job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Rough(op) }], ..Default::default() };
         let s = Settings { safe_z: 25.0, ..Default::default() };
         let code = generate(&job, &s).unwrap();
-        let inp = Inputs { step_code: &code, settings: &s, model: Some(&model), step_stock: Some(stock), step_origin: [0.0; 3], nest_code: "", nest_stock: None, nest_origin: [0.0; 3], nest_copies: &[], stock_tris: None };
+        let inp = Inputs { step_code: &code, settings: &s, model: Some(&model), step_stock: Some(stock), step_origin: [0.0; 3], nest_code: "", nest_stock: None, nest_origin: [0.0; 3], nest_copies: &[], stock_tris: None, step_fill: &[], nest_fill: &[] };
         let ctx = egui::Context::default();
         let mut tab = SimTab::default();
         let frame = |tab: &mut SimTab| {

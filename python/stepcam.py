@@ -347,7 +347,7 @@ class Job:
         part top down. Nothing else is cut, so add a rough() before it
         (stepCAM warns otherwise: see Result.warnings).
 
-        tool, z_step (default 0.1 mm), stock_to_leave, feed, speed, start_z,
+        tool (an end mill or a ball nose tool number), z_step (default 0.1 mm), stock_to_leave, feed, speed, start_z,
         bottom_z.
         """
         return self._add("finish", [], params, enabled=enabled)

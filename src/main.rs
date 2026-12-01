@@ -1612,6 +1612,10 @@ impl eframe::App for StepCamApp {
                 let nest_stock = step_stock.map(|s| self.job.nest.sheet(s));
                 let nest_origin = step_stock.map_or([0.0; 3], |s| self.job.nest.origin_at(&self.job.step.origin, s));
                 let nest_places = step_stock.map(|s| self.job.nest.placements(s)).unwrap_or_default();
+                // registration holes outside the stock: simulate a sheet
+                // big enough to take them
+                let (step_stock, step_fill) = sim_sheet(step_stock, stepmill::register_extent(&self.job.step, &[stepmill::Placed::default()], SHEET_MARGIN));
+                let (nest_stock, nest_fill) = sim_sheet(nest_stock, stepmill::register_extent(&self.job.step, &nest_places, SHEET_MARGIN));
                 let inp = simview::Inputs {
                     step_code: if self.step_errors.is_empty() { &self.step_gcode } else { "" },
                     settings: &self.job.settings,
@@ -1623,6 +1627,8 @@ impl eframe::App for StepCamApp {
                     nest_origin,
                     nest_copies: &nest_places,
                     stock_tris: self.job.step.stock_shape.as_ref().filter(|_| self.job.step.stock_model.is_set()).map(|s| &s.tris[..]),
+                    step_fill: &step_fill,
+                    nest_fill: &nest_fill,
                 };
                 self.sim.ui(ui, &inp);
             }
@@ -2174,6 +2180,34 @@ fn pick_holes(model: &step::Model, fi: usize, sel_faces: &[usize]) -> HolePick {
 
 /// Roughing for the whole part in `stock`, with the cutter nearest the
 /// default Ø from the tool table.
+/// Stock beyond the registration holes in the simulator (mm).
+const SHEET_MARGIN: f64 = 5.0;
+
+/// The simulator's stock box grown to take in the XY box `ext` (e.g. the
+/// registration holes), at the stock's height, and the flat top of the
+/// added area as triangles (for a stock model, which only fills its own box).
+fn sim_sheet(stock: Option<([f64; 3], [f64; 3])>, ext: Option<([f64; 2], [f64; 2])>) -> (Option<([f64; 3], [f64; 3])>, Vec<[[f64; 3]; 3]>) {
+    let (Some((lo, hi)), Some((elo, ehi))) = (stock, ext) else { return (stock, vec![]) };
+    let glo = [lo[0].min(elo[0]), lo[1].min(elo[1]), lo[2]];
+    let ghi = [hi[0].max(ehi[0]), hi[1].max(ehi[1]), hi[2]];
+    if glo == lo && ghi == hi {
+        return (stock, vec![]);
+    }
+    let z = hi[2];
+    let quad = |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<[[f64; 3]; 3]> {
+        if x1 - x0 < 1e-9 || y1 - y0 < 1e-9 {
+            return vec![];
+        }
+        vec![[[x0, y0, z], [x1, y0, z], [x1, y1, z]], [[x0, y0, z], [x1, y1, z], [x0, y1, z]]]
+    };
+    // the ring round the stock box: below, above, left, right of it
+    let mut tris = quad(glo[0], glo[1], ghi[0], lo[1]);
+    tris.extend(quad(glo[0], hi[1], ghi[0], ghi[1]));
+    tris.extend(quad(glo[0], lo[1], lo[0], hi[1]));
+    tris.extend(quad(hi[0], lo[1], ghi[0], hi[1]));
+    (Some((glo, ghi)), tris)
+}
+
 /// Registration holes: four Ø4 holes 100 x 200 apart round the stock's
 /// centre, through the stock (plus the overcut), with the largest end mill
 /// that leaves room in the hole.
@@ -2592,7 +2626,7 @@ fn cutter_combo_with(ui: &mut egui::Ui, i: usize, c: &mut Cutter, cutters: &[Cut
             for b in balls {
                 let k = b.cutter();
                 ui.selectable_value(c, k, format!("T{} {}", k.tool, k.name()))
-                    .on_hover_text("Ball nose: cleared like an end mill of the same Ø; leaves scallops on floors and a fillet of its radius at the foot of walls");
+                    .on_hover_text("Ball nose: each layer allows for its round end, so it gets in close on curved and sloped surfaces; leaves a fillet of its radius at the foot of vertical walls");
             }
         }
     });
@@ -2728,7 +2762,7 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             ui.end_row();
         }
         OpKind::Finish(r) => {
-            cutter_combo(ui, i, &mut r.cutter, cutters);
+            cutter_combo_with(ui, i, &mut r.cutter, cutters, balls);
             num(ui, "Z step", &mut r.layer_height, 0.01, " mm", "Height between laps (extra laps at every flat floor and at the top and foot of every slope)");
             num(ui, "Stock to leave", &mut r.allowance, 0.01, " mm", "Left on the walls (0 = cut to size)");
             num(ui, "Feed", &mut r.feed, 1.0, " mm/min", "");
@@ -3006,6 +3040,40 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn simulator_stock_takes_in_registration_holes() {
+        use std::time::Duration;
+        let stock = ([0.0, 0.0, -3.0], [10.0, 10.0, 0.0]);
+        let r = stepmill::RegisterOp { cutter: Cutter::C3x17, centre: [5.0, 5.0], start_z: 0.0, z: -3.5, ..Default::default() };
+        let job = stepmill::StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Register(r.clone()) }], ..Default::default() };
+        let ext = stepmill::register_extent(&job, &[stepmill::Placed::default()], SHEET_MARGIN).unwrap();
+        assert_eq!(ext, ([-52.0, -102.0], [62.0, 112.0]));
+        let (grown, fill) = sim_sheet(Some(stock), Some(ext));
+        let (lo, hi) = grown.unwrap();
+        assert_eq!((lo, hi), ([-52.0, -102.0, -3.0], [62.0, 112.0, 0.0]));
+        assert_eq!(fill.len(), 8);
+        // inside the stock: unchanged
+        assert_eq!(sim_sheet(Some(stock), Some(([1.0, 1.0], [9.0, 9.0]))), (Some(stock), vec![]));
+        let s = Settings { safe_z: 10.0, ..Default::default() };
+        let code = stepmill::generate(&job, &s).unwrap();
+        // box stock and a stock model (just its top) filled out by the ring
+        let model_top = vec![[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]], [[0.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0]]];
+        for tris in [None, Some([model_top.clone(), fill.clone()].concat())] {
+            let mut sim = sim::Sim::new(sim::Program::parse(&code, &s), lo, hi, 600);
+            if let Some(t) = &tris {
+                sim = sim.with_stock(t);
+            }
+            while !sim.seek(f64::INFINITY, Duration::from_secs(10)) {}
+            let m = &sim.map;
+            let z = |x: f64, y: f64| m.z[((y - m.y0) / m.cell) as usize * m.nx + ((x - m.x0) / m.cell) as usize];
+            for h in r.holes() {
+                assert!(z(h[0], h[1]) <= -3.0 + 1e-3, "hole at {h:?} not cut: {}", z(h[0], h[1]));
+                // material round it
+                assert_eq!(z(h[0] + 4.0, h[1]), 0.0);
+            }
+        }
+    }
+
     #[test]
     fn mill_tabs_on_level_cylinders() {
         // testdata/cylinder.py: Ø5 along Y, 20 long, centre line at Z0
