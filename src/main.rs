@@ -720,45 +720,66 @@ impl StepCamApp {
         }
     }
 
-    fn file_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Job file:");
-            ui.add(egui::TextEdit::singleline(&mut self.job_path).desired_width(220.0));
-            if ui.button("Load").clicked() {
-                self.load_job();
-            }
-            if ui.button("Save").clicked() {
-                self.save_job();
-            }
-            ui.separator();
-            ui.label("G-code file:");
-            ui.add(egui::TextEdit::singleline(&mut self.step_gcode_path).desired_width(220.0));
-            if ui.button("💾 Save G-code").clicked() {
-                self.save_gcode();
-            }
-        });
-        let (code, errors, secs) = (&self.step_gcode, &self.step_errors, self.step_gcode_time);
-        if errors.is_empty() {
+    /// Job file (load / save) and G-code file (save), for the Step Milling header.
+    fn file_controls(&mut self, ui: &mut egui::Ui) {
+        if ui.add_enabled(self.step_errors.is_empty() && !self.step_gcode.is_empty(), egui::Button::new("💾 Save G-code")).on_hover_text("Save the step milling program to the file named here").on_disabled_hover_text("Nothing to save: see the errors in the status bar").clicked() {
+            self.save_gcode();
+        }
+        ui.add(egui::TextEdit::singleline(&mut self.step_gcode_path).desired_width(170.0)).on_hover_text("G-code file (named after the STEP file when one is imported)");
+        ui.separator();
+        let job = std::path::Path::new(&self.job_path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut act = None;
+        ui.menu_button(format!("🗂 Job: {job} ▾"), |ui| {
+            ui.label("Job file (the whole job: model, stock, operations, nest, settings)");
+            ui.add(egui::TextEdit::singleline(&mut self.job_path).desired_width(320.0));
             ui.horizontal(|ui| {
-                ui.label(format!("G-code: {} lines (updates automatically)", code.lines().count()));
+                if ui.button("📂 Load").clicked() {
+                    act = Some(false);
+                    ui.close_menu();
+                }
+                if ui.button("💾 Save").clicked() {
+                    act = Some(true);
+                    ui.close_menu();
+                }
+            });
+        });
+        match act {
+            Some(true) => self.save_job(),
+            Some(false) => self.load_job(),
+            None => {}
+        }
+    }
+
+    /// The status bar: on the Step Milling tab the program's size and run
+    /// time (or why it can't be made), then the last message.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        if self.tab == Tab::StepMilling {
+            let errors = &self.step_errors;
+            if !errors.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, format!("✖ Cannot generate G-code:\n  {}", errors.join("\n  ")));
+            }
+        }
+        ui.horizontal(|ui| {
+            if self.tab == Tab::StepMilling && self.step_errors.is_empty() {
+                ui.label(format!("G-code {} lines", self.step_gcode.lines().count()));
                 ui.separator();
-                ui.strong(format!("Estimated run time {}", estimate::format_time(secs))).on_hover_text(format!(
+                ui.strong(format!("Estimated run time {}", estimate::format_time(self.step_gcode_time))).on_hover_text(format!(
                     "Max acceleration {} mm/s², rapids at {} mm/min (Tools & Settings). Corners slow down as on a typical controller; tool changes and spindle spin-up are not counted.",
                     gcode::fmt(self.job.settings.max_accel),
                     gcode::fmt(self.job.settings.rapid_rate)
                 ));
-            });
-        } else {
-            ui.colored_label(ui.visuals().error_fg_color, format!("Cannot generate G-code:\n  {}", errors.join("\n  ")));
-        }
-        if !self.status.is_empty() {
-            let color = if self.status_is_error {
-                ui.visuals().error_fg_color
-            } else {
-                ui.visuals().text_color()
-            };
-            ui.colored_label(color, &self.status);
-        }
+                ui.separator();
+            }
+            if !self.status.is_empty() {
+                let color = if self.status_is_error { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
+                ui.colored_label(color, &self.status);
+            }
+            if self.tab == Tab::StepMilling {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak("Click to highlight · right-click a surface or edge to add operations · Esc clears");
+                });
+            }
+        });
     }
 
     fn step_milling_tab(&mut self, ui: &mut egui::Ui) {
@@ -767,29 +788,18 @@ impl StepCamApp {
             if ui.button("📂 Import STEP…").clicked() {
                 self.import_step();
             }
-            match &self.step_model {
-                Some(m) => {
-                    let name = std::path::Path::new(&self.job.step.step_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    ui.label(format!(
-                        "{name} - {} faces, {} edges - X {:.2}…{:.2}  Y {:.2}…{:.2}  Z {:.2}…{:.2}",
-                        m.faces.len(),
-                        m.edges.len(),
-                        m.min[0],
-                        m.max[0],
-                        m.min[1],
-                        m.max[1],
-                        m.min[2],
-                        m.max[2]
-                    ));
-                }
-                None => {
-                    ui.weak("no model loaded");
-                }
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.file_controls(ui);
+            });
         });
-        self.stock_row(ui);
-        self.origin_row(ui);
-        ui.weak("Click to highlight, right-click a flat surface or an edge to add operations. Esc clears the highlight.");
+        egui::CollapsingHeader::new(egui::RichText::new("Setup").strong()).id_salt("step_setup").default_open(true).show(ui, |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true), |ui| {
+                card(ui, "Part", |ui| self.part_card(ui));
+                card(ui, "Stock", |ui| self.stock_card(ui));
+                card(ui, "G-code origin", |ui| self.origin_card(ui));
+            });
+        });
+        ui.add_space(2.0);
 
         egui::SidePanel::left("step_ops").resizable(true).default_width(340.0).min_width(260.0).show_inside(ui, |ui| {
             self.ops_list(ui);
@@ -911,34 +921,144 @@ impl StepCamApp {
         self.job.step.ops.insert(at, StepOp { enabled: true, kind: OpKind::Finish(op) });
     }
 
-    fn stock_row(&mut self, ui: &mut egui::Ui) {
-        let model_box = self.step_model.as_ref().map(|m| (m.min, m.max));
-        let rapid_z = self.step_settings().safe_z;
-        ui.horizontal(|ui| {
-            ui.label("Rapid plane height above stock or part");
-            ui.add(egui::DragValue::new(&mut self.job.step.rapid_above).speed(0.1).max_decimals(3).suffix(" mm"))
-                .on_hover_text("Measured from the highest point of the stock or the part, whichever is higher");
-            ui.weak(format!("= rapid plane Z{}", gcode::fmt(rapid_z)));
+    /// The Part card: the model, its size, and turning / tilting it.
+    fn part_card(&mut self, ui: &mut egui::Ui) {
+        let mut turn = None;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| match &self.step_model {
+                Some(m) => {
+                    let name = std::path::Path::new(&self.job.step.step_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    ui.label(&name).on_hover_text(&self.job.step.step_path);
+                    ui.label(format!("{} × {} × {}", gcode::fmt(m.max[0] - m.min[0]), gcode::fmt(m.max[1] - m.min[1]), gcode::fmt(m.max[2] - m.min[2])));
+                    ui.weak(format!("{} faces, {} edges", m.faces.len(), m.edges.len())).on_hover_text(format!(
+                        "X {:.3} … {:.3}\nY {:.3} … {:.3}\nZ {:.3} … {:.3}",
+                        m.min[0], m.max[0], m.min[1], m.max[1], m.min[2], m.max[2]
+                    ));
+                }
+                None => {
+                    ui.weak("no model loaded");
+                    ui.weak("📂 Import STEP… above");
+                }
+            });
+            ui.add_space(8.0);
+            ui.add_enabled_ui(self.step_model.is_some(), |ui| {
+                turn = turn_buttons(ui, &mut self.part_turn, "the part", Some("Put the part back as it is in the STEP file (its own orientation and position)"));
+            });
         });
+        match turn {
+            Some(Turn::Z(d)) => self.turn_part(d),
+            Some(Turn::X(d)) => self.tilt_part(d),
+            Some(Turn::Reset) => self.menu_action(MenuAction::ResetPlacement),
+            None => {}
+        }
+    }
+
+    /// The Stock card: a box (sizes) or a STEP model (file, shift), its size,
+    /// and turning / tilting it.
+    fn stock_card(&mut self, ui: &mut egui::Ui) {
+        let model_box = self.step_model.as_ref().map(|m| (m.min, m.max));
         let mut use_model = self.job.step.stock_model.is_set();
         let mut browse = false;
+        let mut centre = false;
         let mut turn = None;
-        ui.horizontal(|ui| {
-            ui.label("Stock");
-            let was = use_model;
-            ui.selectable_value(&mut use_model, false, "Box").on_hover_text("A block sized from the part's bounding box");
-            ui.selectable_value(&mut use_model, true, "STEP model")
-                .on_hover_text("A STEP file as the stock - a casting, or the part from an earlier setup. Roughing only cuts where it has stock and the simulator starts from its shape.");
-            if use_model && !was {
-                browse = true;
-                use_model = false;
-            } else if !use_model && was {
-                self.job.step.stock_model = Default::default();
-            }
-            ui.separator();
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let was = use_model;
+                    ui.selectable_value(&mut use_model, false, "Box").on_hover_text("A block sized from the part's bounding box");
+                    ui.selectable_value(&mut use_model, true, "STEP model")
+                        .on_hover_text("A STEP file as the stock - a casting, or the part from an earlier setup. Roughing only cuts where it has stock and the simulator starts from its shape.");
+                    if use_model && !was {
+                        browse = true;
+                        use_model = false;
+                    } else if !use_model && was {
+                        self.job.step.stock_model = Default::default();
+                    }
+                });
+                let size_line = |ui: &mut egui::Ui, a: [f64; 3], b: [f64; 3]| {
+                    ui.weak(format!("= {} × {} × {}  (Z{} to Z{})", gcode::fmt(b[0] - a[0]), gcode::fmt(b[1] - a[1]), gcode::fmt(b[2] - a[2]), gcode::fmt(a[2]), gcode::fmt(b[2])));
+                };
+                if use_model {
+                    let shape = self.job.step.stock_shape.clone();
+                    let issues = model_box.map(|(min, max)| self.job.step.stock_issues(min, max)).unwrap_or_default();
+                    let sm = &mut self.job.step.stock_model;
+                    ui.horizontal(|ui| {
+                        let name = std::path::Path::new(&sm.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        ui.label(format!("📦 {name}")).on_hover_text(&sm.path);
+                        if ui.small_button("Change…").clicked() {
+                            browse = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Shift").on_hover_text("Moves the stock model after the part's placement (it is in the same coordinates as the part's STEP file)");
+                        for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
+                            ui.add(egui::DragValue::new(&mut sm.shift[k]).speed(0.1).max_decimals(3).prefix(format!("{a} ")));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        centre = ui.small_button("Centre on part").on_hover_text("Shift the stock model so it is centred on the part in X and Y and its base is level with the part's").clicked();
+                        match &shape {
+                            Some(sh) => size_line(ui, sh.min, sh.max),
+                            None => {
+                                ui.colored_label(ui.visuals().warn_fg_color, "⚠ not loaded");
+                            }
+                        }
+                    });
+                    for e in &issues {
+                        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {e}"));
+                    }
+                } else {
+                    let st = &mut self.job.step.stock;
+                    let hover = if st.offset { "Added to the part's bounding box (X/Y split over both sides, Z on top)" } else { "Absolute stock size" };
+                    ui.horizontal(|ui| {
+                        for (a, v) in [("X", &mut st.x), ("Y", &mut st.y), ("Z", &mut st.z)] {
+                            ui.add(egui::DragValue::new(v).speed(0.1).max_decimals(3).prefix(format!("{a} "))).on_hover_text(hover);
+                        }
+                        let was = *st;
+                        let toggled = ui
+                            .checkbox(&mut st.offset, "Offset")
+                            .on_hover_text("On: the values are added to the part's bounding box.\nOff: the values are the absolute size of the stock.")
+                            .changed();
+                        // switching mode keeps the same stock: convert the values
+                        if let (true, Some((min, max))) = (toggled, model_box) {
+                            let part = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+                            let sign = if st.offset { -1.0 } else { 1.0 };
+                            st.x = was.x + sign * part[0];
+                            st.y = was.y + sign * part[1];
+                            st.z = was.z + sign * part[2];
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Part in stock");
+                        egui::ComboBox::from_id_salt("stock_z_anchor")
+                            .selected_text(st.z_anchor.name())
+                            .show_ui(ui, |ui| {
+                                for a in stepmill::ZAnchor::ALL {
+                                    ui.selectable_value(&mut st.z_anchor, a, a.name());
+                                }
+                            })
+                            .response
+                            .on_hover_text("Where the part sits in the stock's height: Top = part top at the stock top (extra stock below), Middle = extra split evenly, Bottom = part bottom on the stock base (extra stock on top)");
+                    });
+                    if let Some((min, max)) = model_box {
+                        let (a, b) = st.bounds(min, max);
+                        size_line(ui, a, b);
+                        for e in st.issues(min, max) {
+                            ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {e}"));
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.0);
             let reset = self.job.step.stock_model.is_set().then_some("Put the stock model's turn and tilt back to 0 (its shift is kept)");
             turn = turn_buttons(ui, &mut self.stock_turn, "the stock", reset);
         });
+        if let (true, Some(s), Some((min, max))) = (centre, self.job.step.stock_shape.clone(), model_box) {
+            let sm = &mut self.job.step.stock_model;
+            sm.shift[0] += (min[0] + max[0]) / 2.0 - (s.min[0] + s.max[0]) / 2.0;
+            sm.shift[1] += (min[1] + max[1]) / 2.0 - (s.min[1] + s.max[1]) / 2.0;
+            sm.shift[2] += min[2] - s.min[2];
+        }
         match turn {
             Some(Turn::Z(d)) => self.turn_stock(d),
             Some(Turn::X(d)) => self.tilt_stock(d),
@@ -951,100 +1071,7 @@ impl StepCamApp {
         }
         if browse {
             self.import_stock_model();
-            return;
         }
-        if use_model {
-            let shape = self.job.step.stock_shape.clone();
-            let issues = model_box.map(|(min, max)| self.job.step.stock_issues(min, max)).unwrap_or_default();
-            let sm = &mut self.job.step.stock_model;
-            let mut centre = false;
-            ui.horizontal(|ui| {
-                let name = std::path::Path::new(&sm.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                ui.label(format!("📦 {name}")).on_hover_text(&sm.path);
-                if ui.button("Change…").clicked() {
-                    browse = true;
-                }
-                ui.label("Shift").on_hover_text("Moves the stock model after the part's placement (it is in the same coordinates as the part's STEP file)");
-                for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
-                    ui.add(egui::DragValue::new(&mut sm.shift[k]).speed(0.1).max_decimals(3).prefix(format!("{a} ")).suffix(" mm"));
-                }
-                centre = ui.button("Centre on part").on_hover_text("Shift the stock model so it is centred on the part in X and Y and its base is level with the part's").clicked();
-                match (&shape, model_box) {
-                    (Some(s), Some(_)) => {
-                        ui.weak(format!(
-                            "= {} x {} x {}  (Z{} to Z{})",
-                            gcode::fmt(s.max[0] - s.min[0]),
-                            gcode::fmt(s.max[1] - s.min[1]),
-                            gcode::fmt(s.max[2] - s.min[2]),
-                            gcode::fmt(s.min[2]),
-                            gcode::fmt(s.max[2])
-                        ));
-                        for e in &issues {
-                            ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {e}"));
-                        }
-                    }
-                    (None, _) => {
-                        ui.colored_label(ui.visuals().warn_fg_color, "⚠ not loaded");
-                    }
-                    _ => {}
-                }
-            });
-            if let (true, Some(s), Some((min, max))) = (centre, &shape, model_box) {
-                let sm = &mut self.job.step.stock_model;
-                sm.shift[0] += (min[0] + max[0]) / 2.0 - (s.min[0] + s.max[0]) / 2.0;
-                sm.shift[1] += (min[1] + max[1]) / 2.0 - (s.min[1] + s.max[1]) / 2.0;
-                sm.shift[2] += min[2] - s.min[2];
-            }
-            if browse {
-                self.import_stock_model();
-            }
-            return;
-        }
-        let st = &mut self.job.step.stock;
-        ui.horizontal(|ui| {
-            let hover = if st.offset { "Added to the part's bounding box (X/Y split over both sides, Z on top)" } else { "Absolute stock size" };
-            for (a, v) in [("X", &mut st.x), ("Y", &mut st.y), ("Z", &mut st.z)] {
-                ui.label(a);
-                ui.add(egui::DragValue::new(v).speed(0.1).max_decimals(3).suffix(" mm")).on_hover_text(hover);
-            }
-            let was = *st;
-            let toggled = ui
-                .checkbox(&mut st.offset, "Offset")
-                .on_hover_text("On: the values are added to the part's bounding box.\nOff: the values are the absolute size of the stock.")
-                .changed();
-            // switching mode keeps the same stock: convert the values
-            if let (true, Some((min, max))) = (toggled, model_box) {
-                let part = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-                let sign = if st.offset { -1.0 } else { 1.0 };
-                st.x = was.x + sign * part[0];
-                st.y = was.y + sign * part[1];
-                st.z = was.z + sign * part[2];
-            }
-            ui.label("Part in stock");
-            egui::ComboBox::from_id_salt("stock_z_anchor")
-                .selected_text(st.z_anchor.name())
-                .show_ui(ui, |ui| {
-                    for a in stepmill::ZAnchor::ALL {
-                        ui.selectable_value(&mut st.z_anchor, a, a.name());
-                    }
-                })
-                .response
-                .on_hover_text("Where the part sits in the stock's height: Top = part top at the stock top (extra stock below), Middle = extra split evenly, Bottom = part bottom on the stock base (extra stock on top)");
-            if let Some((min, max)) = model_box {
-                let (a, b) = st.bounds(min, max);
-                ui.weak(format!(
-                    "= {} x {} x {}  (Z{} to Z{})",
-                    gcode::fmt(b[0] - a[0]),
-                    gcode::fmt(b[1] - a[1]),
-                    gcode::fmt(b[2] - a[2]),
-                    gcode::fmt(a[2]),
-                    gcode::fmt(b[2])
-                ));
-                for e in st.issues(min, max) {
-                    ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {e}"));
-                }
-            }
-        });
     }
 
     /// Turn the stock by `deg` (anticlockwise seen from above): a stock
@@ -1138,17 +1165,16 @@ impl StepCamApp {
         self.apply_placement(pl, &format!("Part turned {}° about the G-code origin", gcode::fmt(deg)));
     }
 
-    /// Program zero for the step milling G-code.
-    fn origin_row(&mut self, ui: &mut egui::Ui) {
+    /// The G-code origin card: program zero (modes and point) and the rapid plane.
+    fn origin_card(&mut self, ui: &mut egui::Ui) {
         let stock = self.stock_box();
-        let mut turn = None;
+        let rapid_z = self.step_settings().safe_z;
         let o = &mut self.job.step.origin;
         ui.horizontal(|ui| {
-            ui.label("G-code origin").on_hover_text(
+            ui.label("XY").on_hover_text(
                 "Program zero: every X / Y / Z in the step milling G-code is written relative to this point \
                  (directly, no G10 / G53 / work offsets). The 3D views and the simulator stay in model coordinates.",
             );
-            ui.label("XY");
             egui::ComboBox::from_id_salt("origin_xy").selected_text(o.xy.name()).show_ui(ui, |ui| {
                 for m in OriginXY::ALL {
                     ui.selectable_value(&mut o.xy, m, m.name());
@@ -1160,33 +1186,31 @@ impl StepCamApp {
                     ui.selectable_value(&mut o.z, m, m.name());
                 }
             });
-            ui.separator();
+        });
+        ui.horizontal(|ui| {
             for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
                 let mut v = o.at[k];
-                if ui.add(egui::DragValue::new(&mut v).speed(0.1).max_decimals(4).prefix(format!("{a} ")).suffix(" mm")).on_hover_text("Typing a value makes this axis Custom").changed() {
+                if ui.add(egui::DragValue::new(&mut v).speed(0.1).max_decimals(4).prefix(format!("{a} "))).on_hover_text("Typing a value makes this axis Custom").changed() {
                     let mut set = [None; 3];
                     set[k] = Some(v);
                     o.set(set[0], set[1], set[2]);
                 }
             }
-            ui.weak("right-click a face, edge or hole (or the origin marker) to set it");
-            ui.separator();
-            turn = turn_buttons(ui, &mut self.part_turn, "the part", Some("Put the part back as it is in the STEP file (its own orientation and position)"));
         });
+        ui.weak("or right-click a face, edge, hole or the marker");
         if let Some((a, b)) = stock {
             o.resolve(a, b);
         }
-        match turn {
-            Some(Turn::Z(d)) => self.turn_part(d),
-            Some(Turn::X(d)) => self.tilt_part(d),
-            Some(Turn::Reset) => self.menu_action(MenuAction::ResetPlacement),
-            None => {}
-        }
+        ui.horizontal(|ui| {
+            ui.label("Rapid plane").on_hover_text("Height of the rapid plane above the highest point of the stock or the part, whichever is higher");
+            ui.add(egui::DragValue::new(&mut self.job.step.rapid_above).speed(0.1).max_decimals(3).prefix("+").suffix(" mm"));
+            ui.weak(format!("= Z{}", gcode::fmt(rapid_z)));
+        });
     }
 
     fn ops_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Operations");
+        ui.heading("Operations");
+        ui.horizontal_wrapped(|ui| {
             let have_model = self.step_model.is_some();
             if ui
                 .add_enabled(have_model, egui::Button::new("➕ Rough"))
@@ -1651,9 +1675,12 @@ impl eframe::App for StepCamApp {
                     }
                 });
             });
-            ui.add_space(2.0);
-            self.file_bar(ui);
             ui.add_space(4.0);
+        });
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.add_space(2.0);
+            self.status_bar(ui);
+            ui.add_space(2.0);
         });
 
         // (the Manual tab is its own code)
@@ -2216,6 +2243,16 @@ fn edge_profile(model: &step::Model, edge: usize, stock_top: f64, settings: &Set
         overcut_z: settings.overcut,
         ..Default::default()
     })
+}
+
+/// A titled card in the setup strip.
+fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.vertical(|ui| {
+            ui.strong(title);
+            body(ui);
+        });
+    });
 }
 
 /// What the turn buttons ask for (degrees).

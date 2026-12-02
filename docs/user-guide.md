@@ -16,19 +16,18 @@ A typical step milling session:
 4. Set the **Stock** size, for example 2 mm extra on every side.
 5. Add operations. **➕ Rough** is usually first, and **➕ Finish** after it cleans up the walls. Then right-click surfaces and edges to add facing, pockets, profiles, engraving and thread milling.
 6. Open **Simulator**, press ⏭ and check the result. Look for red gouges and for warnings.
-7. Type a file name next to **G-code file:** and click **💾 Save G-code**.
-8. Click **Save** next to **Job file:** to keep the whole job for later.
+7. Check the G-code file name at the top right of the Step Milling tab and click **💾 Save G-code**.
+8. Open **🗂 Job ▾** next to it and click **💾 Save** to keep the whole job for later.
 
 The G-code updates by itself whenever you change something, so there is no Generate button.
 
 ## The window
 
 - **Tabs** along the top: **Step Milling**, **Manual**, **Nest**, **Simulator** and **Tools & Settings**. There is also a **❓ Help** button, which opens this guide (F1 does the same).
-- **File bar** under the tabs:
-  - **Job file:** with **Load** and **Save**.
-  - **G-code file:** with **💾 Save G-code**.
-  - The G-code line count and the **Estimated run time**.
-  - Errors that stop the program being generated, and status messages.
+- **Status bar** along the bottom: status messages on every tab. On the Step Milling tab it also shows the G-code line count and the **Estimated run time**, or the errors that stop the program being generated.
+- **Job and G-code files** are at the top right of the Step Milling tab:
+  - **🗂 Job ▾:** the job file's name, with **📂 Load** and **💾 Save**.
+  - The **G-code file** name, with **💾 Save G-code**.
 - **G-code panel** on the right: the step milling program (not on the Manual tab, which is its own editor).
   - **📋 Copy** puts the whole program on the clipboard.
   - Click a line, or move through the lines with the arrow keys, to highlight its move in the 3D view.
@@ -71,6 +70,15 @@ Typed paths are relative to the folder stepCAM was started from.
 
 ## Step Milling tab
 
+The tab, from the top:
+
+- **Header:** **📂 Import STEP…** on the left; the job and G-code files on the right.
+- **Setup** strip (click its title to fold it away): three cards.
+  - **Part:** the model's name and size, and the turn/tilt controls for the part.
+  - **Stock:** box or STEP model, its size, and the turn/tilt controls for the stock.
+  - **G-code origin:** program zero and the rapid plane.
+- **Operations** on the left, the **3D view** in the middle and the **G-code** on the right.
+
 ### Importing a model
 
 **📂 Import STEP…** reads `.step` / `.stp` files:
@@ -106,7 +114,7 @@ The placement is saved in the job, and the operations follow the model:
 
 Set the raw material with the **Stock X / Y / Z** inputs. It is drawn as an orange wire box.
 
-**⟲ [90°] ⟳** at the end of the Stock row turns the stock left (anticlockwise, seen from above) or right by the angle in the middle (90° by default). A box stock turns about the part's centre in 90° steps, so its X and Y sizes swap. A STEP model stock turns about its own centre by any angle.
+**⟲ [90°] ⟳** in the Stock card turns the stock left (anticlockwise, seen from above) or right by the angle in the middle (90° by default). A box stock turns about the part's centre in 90° steps, so its X and Y sizes swap. A STEP model stock turns about its own centre by any angle.
 
 The turn controls form a cross round the angle: **⟲** and **⟳** either side, **▲** above and **▼** below, and **↺** in the top-right corner. **▲** and **▼** tilt the stock about the X axis by the same angle (▲: the +Y side up). A box stock tilts in 90° steps, so its Y and Z sizes swap. A STEP model stock tilts about its own centre by any angle. **↺**, shown for a STEP model stock, puts its turn and tilt back to 0 and keeps its shift.
 
@@ -138,18 +146,18 @@ The stock model's path is saved with the job and loaded again when the job is op
 
 ### Rapid plane
 
-**Rapid plane height above stock or part** (default 10 mm) is added to the highest point of the stock or the part, whichever is higher. The resulting Z is shown next to the input. All rapids between cuts and all tool changes happen there.
+**Rapid plane** in the G-code origin card (default +10 mm) is added to the highest point of the stock or the part, whichever is higher. The resulting Z is shown next to the input. All rapids between cuts and all tool changes happen there.
 
 ### G-code origin
 
-The **G-code origin** row sets program zero, the point that is X0 Y0 Z0 in the step milling G-code. Every X, Y and Z in the program is written relative to it. The offset is applied to the numbers directly: no G10, G53 or work-offset codes are used, so set your machine's work zero on the same point of the stock.
+The **G-code origin** card sets program zero, the point that is X0 Y0 Z0 in the step milling G-code. Every X, Y and Z in the program is written relative to it. The offset is applied to the numbers directly: no G10, G53 or work-offset codes are used, so set your machine's work zero on the same point of the stock.
 
 - **XY:** **Model 0** (the model's own zero) or a point of the stock seen from above: **Stock centre**, **Stock bottom left** (the default), **Stock bottom right**, **Stock top left** or **Stock top right**. Bottom is −Y and left is −X.
 - **Z:** **Model 0**, **Stock top** (the default) or **Stock base**.
 
   New jobs take these modes from the **G-code origin (new jobs)** setting on the Tools & Settings tab. A job you open keeps its own.
-- **⟲ [90°] ⟳** turns the part left (anticlockwise, seen from above) or right about the G-code origin, by the angle in the middle (90° by default). Its operations, tabs and a STEP model stock turn with it, and the stock box is worked out again round it.
-- **▲** above and **▼** below the angle (the same cross as the Stock row's) tilt the part about the X axis by the same angle (▲: the +Y side up). The tilt keeps the part's XY centre and its top where they were. Its operations follow, as when it is laid flat; ops that no longer fit, such as edges that are no longer level, are turned off with a warning.
+- In the **Part** card, **⟲ [90°] ⟳** turns the part left (anticlockwise, seen from above) or right about the G-code origin, by the angle in the middle (90° by default). Its operations, tabs and a STEP model stock turn with it, and the stock box is worked out again round it.
+- **▲** above and **▼** below the angle (the same cross as the Stock card's) tilt the part about the X axis by the same angle (▲: the +Y side up). The tilt keeps the part's XY centre and its top where they were. Its operations follow, as when it is laid flat; ops that no longer fit, such as edges that are no longer level, are turned off with a warning.
 - **↺** (top right of the cross) puts the part back as it is in the STEP file, in its own orientation and position.
 - **X / Y / Z:** where the origin is, in model coordinates. The stock presets follow the stock when it changes. Typing a value makes that axis **Custom**.
 
@@ -680,7 +688,7 @@ Tool numbers must be unique across all the tables. Groups and operations follow 
 
 ## Troubleshooting
 
-- **"Cannot generate G-code":** the file bar lists each problem, for example a tool that isn't in the tool table, a cutter too big for the hole, or an empty location list. Fix them and the program reappears.
+- **"Cannot generate G-code":** the status bar at the bottom lists each problem, for example a tool that isn't in the tool table, a cutter too big for the hole, or an empty location list. Fix them and the program reappears.
 - **The surface menu says "Only for surfaces normal to Z":** the model isn't sitting flat. Use **Lay flat on this surface** on its bottom face first.
 - **A hole won't thread mill:** it must be a full, vertical cylinder of a size within 0.3 mm of an M2 to M6 tap drill or major Ø. Bosses and partial cylinders don't qualify.
 - **The simulator shows a red gouge:** click the area's G-code line or use ⏪ / ⏩ to find the move. Check the operation's depths and tool, and the stock to leave.

@@ -170,8 +170,8 @@ Every X / Y / Z in the step milling G-code is written relative to the origin dir
 
 ## Rapid plane (Step Milling)
 
-Step milling sets its own rapid plane: **Rapid plane height above stock or
-part** (default 10 mm) is added to the highest point of the stock or the part,
+Step milling sets its own rapid plane: **Rapid plane** in the G-code origin
+card (default +10 mm) is added to the highest point of the stock or the part,
 whichever is higher, and the resulting Z is shown next to the input. It
 follows stock and model changes automatically.
 
