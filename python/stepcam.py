@@ -328,8 +328,9 @@ class Job:
         bottom of each side) or "rectangle" (cut right through, no tabs).
 
         tool (end mill, default the largest up to 0.8 x the hole), dia
-        (default 4), width / length (X / Y: hole spacing centre to centre, or
-        the rectangle's size; default 100 x 200), centre ([x, y], default the
+        (default 4), width / length (X / Y: hole spacing centre to centre,
+        default 100 x 100; or the rectangle's size, default the part's size
+        rounded up to the next 10 mm - the stock grows to take it), centre ([x, y], default the
         stock centre), start_z (default the stock top), bottom_z (default
         through the stock by the overcut), ramp_angle; rectangles:
         depth_per_pass, feed; tabbed: tab_width (along the cut, default 1),

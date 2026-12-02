@@ -228,11 +228,23 @@ fn run(spec: &Spec) -> (Value, i32) {
     if !errors.is_empty() {
         return fail(errors);
     }
+    // Register ops are always last
+    stepmill::register_last(&mut job.ops);
     for op in &mut job.ops {
         if let OpKind::Tab(t) = &mut op.kind {
             t.place_z(Some((model.min[2], model.max[2])));
         }
     }
+    // a Register rectangle: the stock grows round it (and program zero with it)
+    let stock = match stepmill::fit_stock_to_register(&mut job, (model.min, model.max)) {
+        Some(msg) => {
+            warnings.push(msg.to_string());
+            let grown = job.stock_box(model.min, model.max);
+            job.origin.resolve(grown.0, grown.1);
+            grown
+        }
+        None => stock,
+    };
 
     for (k, w) in stepmill::op_warnings(&job.ops, &settings) {
         warnings.push(format!("operation {} ({}): {w}", k + 1, job.ops[k].label()));
@@ -414,7 +426,7 @@ fn build(o: &OpSpec, model: &step::Model, stock: ([f64; 3], [f64; 3]), stock_top
     Ok(match o.kind.as_str() {
         "rough" => vec![OpKind::Rough(crate::rough_op(model, stock, s))],
         "manual" => vec![OpKind::Manual(Default::default())],
-        "register" => vec![OpKind::Register(crate::register_op(stock, s))],
+        "register" => vec![OpKind::Register(crate::register_op(model, stock, s))],
         "finish" => vec![OpKind::Finish(crate::finish_op(model, stock, s))],
         "face" => faces()?.into_iter().map(|fi| up_flat(fi).map(|_| OpKind::Face(crate::face_op(model, fi, stock_top, s)))).collect::<Result<_, _>>()?,
         "pocket" => match o.on.as_deref() {
@@ -741,7 +753,19 @@ fn apply_params(kind: OpKind, params: &Map<String, Value>, s: &Settings) -> Resu
             if let Some(t) = &tool {
                 o.cutter = cutter(t)?;
             }
-            OpKind::Register(merge(&o, &p, "register")?)
+            let mut n: crate::stepmill::RegisterOp = merge(&o, &p, "register")?;
+            // a rectangle without a size: round the part
+            let style = n.style;
+            n.style = crate::stepmill::RegisterStyle::Holes;
+            let (w, l) = (n.width, n.length);
+            n.set_style(style);
+            if p.contains_key("width") {
+                n.width = w;
+            }
+            if p.contains_key("length") {
+                n.length = l;
+            }
+            OpKind::Register(n)
         }
     })
 }

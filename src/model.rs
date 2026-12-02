@@ -607,6 +607,7 @@ impl Job {
     pub fn normalize(&mut self) {
         self.settings.normalize();
         self.sync_cutters();
+        crate::stepmill::register_last(&mut self.step.ops);
         // mill tabs from older jobs: at their Z as it is
         for op in &mut self.step.ops {
             if let crate::stepmill::OpKind::Tab(t) = &mut op.kind {

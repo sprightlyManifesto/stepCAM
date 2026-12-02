@@ -333,6 +333,12 @@ impl StepCamApp {
     /// ops that started at the old stock top start at the new one.
     fn sync_stock(&mut self) {
         self.sync_stock_model();
+        // a Register rectangle needs the stock round it
+        if let Some(m) = &self.step_model {
+            if let Some(msg) = stepmill::fit_stock_to_register(&mut self.job.step, (m.min, m.max)) {
+                self.set_status(msg, false);
+            }
+        }
         let top = self.stock_box().map(|b| b.1[2]);
         if self.job.step.stock_top != top {
             self.job.step.stock_top = top;
@@ -908,10 +914,10 @@ impl StepCamApp {
     }
 
     fn add_register_op(&mut self) {
-        let Some(stock) = self.stock_box() else { return };
-        let op = register_op(stock, &self.job.settings);
-        // drilled first, while the stock is still held all round
-        self.job.step.ops.insert(0, StepOp { enabled: true, kind: OpKind::Register(op) });
+        let (Some(model), Some(stock)) = (&self.step_model, self.stock_box()) else { return };
+        let op = register_op(model, stock, &self.job.settings);
+        // outside the normal order: always cut last
+        self.job.step.ops.push(StepOp { enabled: true, kind: OpKind::Register(op) });
     }
 
     fn add_finish_op(&mut self) {
@@ -1230,7 +1236,7 @@ impl StepCamApp {
             }
             if ui
                 .add_enabled(have_model, egui::Button::new("➕ Register"))
-                .on_hover_text("Registration round the job, to flip the stock with good references: 4 x Ø4 holes on a 100 x 200 rectangle (e.g. dowel pins), or the stock cut to the rectangle, with or without tabs (pick in its details). Added first in the list")
+                .on_hover_text("Registration round the job, to flip the stock with good references: 4 x Ø4 holes 100 x 100 apart (e.g. dowel pins), or the stock cut to a rectangle round the part, with or without tabs (pick in its details). Always cut last, after every other operation")
                 .on_disabled_hover_text("Import a STEP model first")
                 .clicked()
             {
@@ -1263,7 +1269,9 @@ impl StepCamApp {
             .filter(|o| o.enabled)
             .filter_map(|o| if let OpKind::Tab(t) = &o.kind { Some(t.top()) } else { None })
             .fold(f64::NEG_INFINITY, f64::max);
-        let n = ops.len();
+        // (Register ops stay at the end: the others move among themselves)
+        stepmill::register_last(ops);
+        let n_normal = ops.iter().filter(|o| !matches!(o.kind, OpKind::Register(_))).count();
         let mut finish_warn = stepmill::op_warnings(ops, &s);
         if let Some((lo, hi)) = part_box {
             for (k, o) in ops.iter().enumerate() {
@@ -1290,11 +1298,15 @@ impl StepCamApp {
                                 if ui.small_button("🗑").on_hover_text("Remove").clicked() {
                                     action = Some(OpAction::Remove(i));
                                 }
-                                if ui.add_enabled(i + 1 < n, egui::Button::new("⬇").small()).clicked() {
-                                    action = Some(OpAction::MoveDown(i));
-                                }
-                                if ui.add_enabled(i > 0, egui::Button::new("⬆").small()).clicked() {
-                                    action = Some(OpAction::MoveUp(i));
+                                if matches!(op.kind, OpKind::Register(_)) {
+                                    ui.weak("always last").on_hover_text("Register ops sit outside the normal order: they are always cut after every other operation");
+                                } else {
+                                    if ui.add_enabled(i + 1 < n_normal, egui::Button::new("⬇").small()).clicked() {
+                                        action = Some(OpAction::MoveDown(i));
+                                    }
+                                    if ui.add_enabled(i > 0, egui::Button::new("⬆").small()).clicked() {
+                                        action = Some(OpAction::MoveUp(i));
+                                    }
                                 }
                             });
                         });
@@ -2432,10 +2444,10 @@ fn sim_sheet(stock: Option<([f64; 3], [f64; 3])>, ext: Option<([f64; 2], [f64; 2
     (Some((glo, ghi)), tris)
 }
 
-/// Registration holes: four Ø4 holes 100 x 200 apart round the stock's
+/// Registration holes: four Ø4 holes 100 x 100 apart round the stock's
 /// centre, through the stock (plus the overcut), with the largest end mill
 /// that leaves room in the hole.
-fn register_op(stock: ([f64; 3], [f64; 3]), settings: &Settings) -> stepmill::RegisterOp {
+fn register_op(model: &step::Model, stock: ([f64; 3], [f64; 3]), settings: &Settings) -> stepmill::RegisterOp {
     let (smin, smax) = stock;
     let d = stepmill::RegisterOp::default();
     let mut ends: Vec<Cutter> = settings.cutters.clone();
@@ -2449,6 +2461,7 @@ fn register_op(stock: ([f64; 3], [f64; 3]), settings: &Settings) -> stepmill::Re
         ramp_angle: settings.ramp_angle,
         // a tabbed rectangle's tabs stand on the stock bottom
         tab_z: smin[2],
+        fit: stepmill::register_fit(model.min, model.max),
         ..d
     }
 }
@@ -3233,11 +3246,15 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
         OpKind::Register(r) => {
             use stepmill::RegisterStyle;
             ui.label("Type");
+            let mut style = r.style;
             egui::ComboBox::from_id_salt(("register_style", i)).selected_text(r.style.name()).show_ui(ui, |ui| {
                 for k in RegisterStyle::ALL {
-                    ui.selectable_value(&mut r.style, k, k.name()).on_hover_text(k.hover());
+                    ui.selectable_value(&mut style, k, k.name()).on_hover_text(k.hover());
                 }
             });
+            if style != r.style {
+                r.set_style(style);
+            }
             ui.end_row();
             cutter_combo(ui, i, &mut r.cutter, cutters);
             let holes = r.style == RegisterStyle::Holes;
@@ -3246,8 +3263,8 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
                 num(ui, "Spacing X", &mut r.width, 1.0, " mm", "Centre to centre in X");
                 num(ui, "Spacing Y", &mut r.length, 1.0, " mm", "Centre to centre in Y");
             } else {
-                num(ui, "Size X", &mut r.width, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it");
-                num(ui, "Size Y", &mut r.length, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it");
+                num(ui, "Size X", &mut r.width, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it (default: the part's size rounded up to the next 10 mm). The stock grows to take it");
+                num(ui, "Size Y", &mut r.length, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it (default: the part's size rounded up to the next 10 mm). The stock grows to take it");
             }
             ui.label("Centre");
             ui.horizontal(|ui| {
@@ -3329,10 +3346,10 @@ mod tests {
         let r = stepmill::RegisterOp { cutter: Cutter::C3x17, centre: [5.0, 5.0], start_z: 0.0, z: -3.5, ..Default::default() };
         let job = stepmill::StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Register(r.clone()) }], ..Default::default() };
         let ext = stepmill::register_extent(&job, &[stepmill::Placed::default()], SHEET_MARGIN).unwrap();
-        assert_eq!(ext, ([-52.0, -102.0], [62.0, 112.0]));
+        assert_eq!(ext, ([-52.0, -52.0], [62.0, 62.0]));
         let (grown, fill) = sim_sheet(Some(stock), Some(ext));
         let (lo, hi) = grown.unwrap();
-        assert_eq!((lo, hi), ([-52.0, -102.0, -3.0], [62.0, 112.0, 0.0]));
+        assert_eq!((lo, hi), ([-52.0, -52.0, -3.0], [62.0, 62.0, 0.0]));
         assert_eq!(fill.len(), 8);
         // inside the stock: unchanged
         assert_eq!(sim_sheet(Some(stock), Some(([1.0, 1.0], [9.0, 9.0]))), (Some(stock), vec![]));

@@ -53,6 +53,7 @@ pub struct View3d {
     pub show_rapid: bool,
     pub show_bore: bool,
     pub show_thread: bool,
+    pub show_register: bool,
     pub show_model: bool,
     pub needs_fit: bool,
     /// Legend labels for the two feed move kinds; empty hides the toggle.
@@ -71,6 +72,7 @@ impl Default for View3d {
             show_rapid: true,
             show_bore: true,
             show_thread: true,
+            show_register: true,
             show_model: true,
             needs_fit: true,
             labels: ["Milling", "Threading"],
@@ -86,6 +88,8 @@ const HIGHLIGHT: Color32 = Color32::from_rgb(0, 230, 255);
 pub(crate) const RAPID: Color32 = Color32::from_rgba_premultiplied(150, 50, 50, 150);
 pub(crate) const BORE: Color32 = Color32::from_rgb(70, 150, 255);
 pub(crate) const THREAD: Color32 = Color32::from_rgb(255, 165, 40);
+/// Register op cuts (holes / rectangle round the job).
+pub(crate) const REGISTER: Color32 = Color32::from_rgb(235, 80, 170);
 const SELECT: Color32 = Color32::from_rgb(255, 220, 0);
 /// Omitted areas.
 const OMIT: Color32 = Color32::from_rgb(205, 120, 95);
@@ -381,6 +385,10 @@ impl View3d {
             if !self.labels[1].is_empty() {
                 ui.checkbox(&mut self.show_thread, egui::RichText::new(self.labels[1]).color(THREAD));
             }
+            if tp.paths.iter().any(|p| p.kind == MoveKind::Register) {
+                ui.checkbox(&mut self.show_register, egui::RichText::new("Register").color(REGISTER))
+                    .on_hover_text("The Register op's cuts (holes or the rectangle round the job), shown apart from the milling");
+            }
             if model.is_some() {
                 ui.checkbox(&mut self.show_model, "Model");
             }
@@ -441,6 +449,7 @@ impl View3d {
             (MoveKind::Rapid, self.show_rapid, RAPID, 1.0_f32),
             (MoveKind::Bore, self.show_bore, BORE, 1.2),
             (MoveKind::Thread, self.show_thread, THREAD, 1.5),
+            (MoveKind::Register, self.show_register, REGISTER, 1.5),
         ] {
             if !show {
                 continue;

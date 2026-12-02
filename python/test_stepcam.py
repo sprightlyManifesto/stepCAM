@@ -184,6 +184,13 @@ class StepCamTests(unittest.TestCase):
         self.assertIn("Register rectangle 60 x 50", res.ops[0]["label"])
         self.assertIn("4 tabs", res.ops[0]["label"])
         self.assertFalse(any("footprint" in w for w in res.warnings), res.warnings)
+        # a rectangle without a size goes round the part (40 x 30 -> 50 x 40),
+        # and the stock grows to take it
+        job = Job(plate())
+        job.register(style="rectangle")
+        res = job.generate(str(self.out / "r4.nc"))
+        self.assertIn("Register rectangle 50 x 40", res.ops[0]["label"])
+        self.assertTrue(any("Stock grown" in w for w in res.warnings), res.warnings)
 
     def test_adaptive_defaults_to_a_20_percent_stepover(self):
         part = plate()

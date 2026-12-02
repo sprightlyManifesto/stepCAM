@@ -857,6 +857,66 @@ pub struct RegisterOp {
     pub tab_height: f64,
     pub tab_depth: f64,
     pub tab_z: f64,
+    /// The rectangle's size round the part (its box rounded up to the next
+    /// 10 mm): given to it when a rectangle style is picked.
+    pub fit: [f64; 2],
+}
+
+/// Hole spacing a Register op starts with (X, Y).
+pub const REGISTER_HOLES: [f64; 2] = [100.0, 100.0];
+
+/// Rectangle round a part from `min` to `max`: each side the next 10 mm
+/// above the part's size.
+pub fn register_fit(min: P3, max: P3) -> [f64; 2] {
+    [0, 1].map(|k| ((max[k] - min[k]) / 10.0 + 1e-9).floor() * 10.0 + 10.0)
+}
+
+/// Grow the box stock to take a Register rectangle (and the cut round
+/// it) while an enabled Register op cuts one, keeping the stock it had; put
+/// that back when none does. `part`: the part's box. Returns what it did.
+pub fn fit_stock_to_register(job: &mut StepJob, part: (P3, P3)) -> Option<&'static str> {
+    let mut need: Option<(P2, P2)> = None;
+    for o in job.ops.iter().filter(|o| o.enabled) {
+        let OpKind::Register(r) = &o.kind else { continue };
+        if r.style == RegisterStyle::Holes {
+            continue;
+        }
+        // the rectangle, the cut outside it and as much stock again past that
+        let (hx, hy) = (r.width / 2.0 + 2.0 * r.cutter.dia(), r.length / 2.0 + 2.0 * r.cutter.dia());
+        let (lo, hi) = ([r.centre[0] - hx, r.centre[1] - hy], [r.centre[0] + hx, r.centre[1] + hy]);
+        need = Some(match need {
+            None => (lo, hi),
+            Some((a, b)) => ([a[0].min(lo[0]), a[1].min(lo[1])], [b[0].max(hi[0]), b[1].max(hi[1])]),
+        });
+    }
+    match (need, job.register_stock) {
+        (None, Some(saved)) => {
+            job.stock = saved;
+            job.register_stock = None;
+            Some("Stock put back to its size before the Register rectangle")
+        }
+        (None, None) => None,
+        // (a stock model is its own shape: left as it is)
+        (Some(_), _) if job.stock_model.is_set() => None,
+        (Some((lo, hi)), saved) => {
+            let (min, max) = part;
+            let st = &mut job.stock;
+            let before = *st;
+            let c = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+            let (a, b) = st.bounds(min, max);
+            for (k, v) in [&mut st.x, &mut st.y].into_iter().enumerate() {
+                // the box is centred on the part: grow it evenly to reach both sides
+                let want = 2.0 * (c[k] - lo[k]).max(hi[k] - c[k]);
+                if want > b[k] - a[k] + 1e-9 {
+                    *v = if st.offset { want - (max[k] - min[k]) } else { want };
+                }
+            }
+            if saved.is_none() {
+                job.register_stock = Some(before);
+            }
+            (job.stock != before).then_some("Stock grown to take the Register rectangle (it goes back when the rectangle does)")
+        }
+    }
 }
 
 impl Default for RegisterOp {
@@ -865,8 +925,8 @@ impl Default for RegisterOp {
             style: RegisterStyle::Holes,
             cutter: Cutter::C3x17,
             dia: 4.0,
-            width: 100.0,
-            length: 200.0,
+            width: REGISTER_HOLES[0],
+            length: REGISTER_HOLES[1],
             centre: [0.0, 0.0],
             start_z: 0.0,
             z: -10.0,
@@ -877,6 +937,7 @@ impl Default for RegisterOp {
             tab_height: 1.0,
             tab_depth: 10.0,
             tab_z: -10.0,
+            fit: [0.0, 0.0],
         }
     }
 }
@@ -909,6 +970,19 @@ pub fn register_extent(job: &StepJob, copies: &[Placed], margin: f64) -> Option<
 }
 
 impl RegisterOp {
+    /// Change the style, giving the size its default for the new one:
+    /// 100 x 100 for holes, the size round the part for a rectangle (kept
+    /// between the two rectangles).
+    pub fn set_style(&mut self, style: RegisterStyle) {
+        let (was, to) = (self.style == RegisterStyle::Holes, style == RegisterStyle::Holes);
+        if to && !was {
+            [self.width, self.length] = REGISTER_HOLES;
+        } else if !to && was && self.fit[0] > 0.0 && self.fit[1] > 0.0 {
+            [self.width, self.length] = self.fit;
+        }
+        self.style = style;
+    }
+
     /// The four hole centres (model XY), anticlockwise from the bottom left.
     pub fn holes(&self) -> [P2; 4] {
         let (hx, hy) = (self.width / 2.0, self.length / 2.0);
@@ -987,6 +1061,17 @@ impl RegisterOp {
 pub struct StepOp {
     pub enabled: bool,
     pub kind: OpKind,
+}
+
+/// Register ops sit outside the normal order: they are always cut last.
+/// Move them to the end of `ops`, keeping the order of the rest.
+pub fn register_last(ops: &mut Vec<StepOp>) {
+    let first_misplaced = ops.iter().position(|o| matches!(o.kind, OpKind::Register(_)));
+    if first_misplaced.is_some_and(|k| ops[k..].iter().any(|o| !matches!(o.kind, OpKind::Register(_)))) {
+        let (reg, rest): (Vec<StepOp>, Vec<StepOp>) = ops.drain(..).partition(|o| matches!(o.kind, OpKind::Register(_)));
+        ops.extend(rest);
+        ops.extend(reg);
+    }
 }
 
 impl OpKind {
@@ -1111,6 +1196,9 @@ pub struct StepJob {
     pub stock_top: Option<f64>,
     /// Rapid plane height above the stock or part top, whichever is higher.
     pub rapid_above: f64,
+    /// The box stock before it was grown for a Register rectangle (put back
+    /// when there is no rectangle any more).
+    pub register_stock: Option<Stock>,
     /// Program zero: every X / Y / Z in the G-code is relative to it.
     pub origin: Origin,
     pub ops: Vec<StepOp>,
@@ -1118,7 +1206,7 @@ pub struct StepJob {
 
 impl Default for StepJob {
     fn default() -> Self {
-        StepJob { step_path: String::new(), placement: Default::default(), stock: Default::default(), stock_model: Default::default(), stock_shape: None, stock_top: None, rapid_above: 10.0, origin: Default::default(), ops: vec![] }
+        StepJob { step_path: String::new(), placement: Default::default(), stock: Default::default(), stock_model: Default::default(), stock_shape: None, stock_top: None, rapid_above: 10.0, register_stock: None, origin: Default::default(), ops: vec![] }
     }
 }
 
@@ -4129,7 +4217,9 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             errors.push(format!("op {}: {}", i + 1, e));
         }
     }
-    let cutting: Vec<(usize, &StepOp)> = job.ops.iter().enumerate().filter(|(_, o)| o.enabled && !matches!(o.kind, OpKind::Tab(_) | OpKind::Omit(_))).collect();
+    let mut cutting: Vec<(usize, &StepOp)> = job.ops.iter().enumerate().filter(|(_, o)| o.enabled && !matches!(o.kind, OpKind::Tab(_) | OpKind::Omit(_))).collect();
+    // Register ops are always cut last, wherever they are in the list
+    cutting.sort_by_key(|(_, o)| matches!(o.kind, OpKind::Register(_)));
     if cutting.is_empty() && errors.is_empty() {
         errors.push("no Face, Pocket, Profile, Rough, Finish, Engrave, Thread or Manual operations - right-click a surface or an edge in the 3D view".into());
     }
@@ -4447,6 +4537,7 @@ mod tests {
             stock_model: Default::default(),
             stock_shape: None,
             stock_top: None,
+            register_stock: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -4537,6 +4628,7 @@ mod tests {
             stock_model: Default::default(),
             stock_shape: None,
             stock_top: None,
+            register_stock: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -4627,6 +4719,7 @@ mod tests {
             stock_model: Default::default(),
             stock_shape: None,
             stock_top: None,
+            register_stock: None,
             origin: Default::default(),
             rapid_above: 10.0,
             ops: vec![StepOp {
@@ -6588,7 +6681,8 @@ mod register_tests {
     #[test]
     fn register_holes_are_helix_bored_on_the_rectangle() {
         let op = RegisterOp { cutter: Cutter::C3x17, centre: [10.0, 20.0], start_z: 0.0, z: -5.0, ..Default::default() };
-        assert_eq!(op.holes(), [[-40.0, -80.0], [60.0, -80.0], [60.0, 120.0], [-40.0, 120.0]]);
+        // (100 x 100 apart by default)
+        assert_eq!(op.holes(), [[-40.0, -30.0], [60.0, -30.0], [60.0, 70.0], [-40.0, 70.0]]);
         let job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Register(op.clone()) }], ..Default::default() };
         let s = Settings { safe_z: 10.0, ..Default::default() };
         let code = generate(&job, &s).unwrap();
@@ -6605,10 +6699,66 @@ mod register_tests {
         let low = feeds.iter().map(|q| q[2]).fold(f32::MAX, f32::min);
         assert!((low + 5.0).abs() < 1e-4, "{low}");
         // the part footprint check and validation
-        assert!(op.hits_part([0.0, -79.0, -5.0], [61.0, 10.0, 0.0]));
-        assert!(!op.hits_part([-30.0, -70.0, -5.0], [50.0, 110.0, 0.0]));
+        assert!(op.hits_part([0.0, -29.0, -5.0], [61.0, 10.0, 0.0]));
+        assert!(!op.hits_part([-30.0, -20.0, -5.0], [50.0, 60.0, 0.0]));
         let bad = StepOp { enabled: true, kind: OpKind::Register(RegisterOp { cutter: Cutter::C3_175x17, dia: 3.0, ..op }) };
         assert!(validate(&bad, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("smaller than the hole")));
+    }
+
+    #[test]
+    fn register_sizes_and_the_stock_follow_the_style() {
+        // a 60 x 40 part: the rectangle is the next 10 mm up, even on a round size
+        let (min, max) = ([0.0, 0.0, -5.0], [60.0, 40.0, 0.0]);
+        assert_eq!(register_fit(min, max), [70.0, 50.0]);
+        assert_eq!(register_fit(min, [59.9, 31.0, 0.0]), [60.0, 40.0]);
+        let mut r = RegisterOp { cutter: Cutter::C3x17, centre: [30.0, 20.0], fit: register_fit(min, max), ..Default::default() };
+        assert_eq!([r.width, r.length], REGISTER_HOLES);
+        r.set_style(RegisterStyle::TabbedRectangle);
+        assert_eq!([r.width, r.length], [70.0, 50.0]);
+        r.width = 80.0;
+        r.set_style(RegisterStyle::Rectangle); // between rectangles: kept
+        assert_eq!([r.width, r.length], [80.0, 50.0]);
+        r.set_style(RegisterStyle::Holes);
+        assert_eq!([r.width, r.length], [100.0, 100.0]);
+        // the stock grows round a rectangle and goes back without one
+        r.set_style(RegisterStyle::Rectangle);
+        let mut job = StepJob { stock: Stock { x: 4.0, y: 4.0, z: 1.0, ..Default::default() }, ops: vec![StepOp { enabled: true, kind: OpKind::Register(r) }], ..Default::default() };
+        let before = job.stock;
+        assert!(fit_stock_to_register(&mut job, (min, max)).is_some());
+        // 70 x 50 + the cut and as much again (2 x Ø3) each side = 82 x 62
+        let (a, b) = job.stock_box(min, max);
+        assert_eq!(([b[0] - a[0], b[1] - a[1]]), [82.0, 62.0]);
+        assert_eq!(job.register_stock, Some(before));
+        // nothing more to do while it fits; edits to the stock stay
+        job.stock.z = 2.0;
+        assert_eq!(fit_stock_to_register(&mut job, (min, max)), None);
+        assert_eq!(job.stock.z, 2.0);
+        // turned off (or back to holes, or removed): the stock it had
+        job.ops[0].enabled = false;
+        assert!(fit_stock_to_register(&mut job, (min, max)).is_some());
+        assert_eq!((job.stock, job.register_stock), (before, None));
+        // holes leave the stock alone
+        job.ops[0].enabled = true;
+        if let OpKind::Register(r) = &mut job.ops[0].kind {
+            r.set_style(RegisterStyle::Holes);
+        }
+        assert_eq!(fit_stock_to_register(&mut job, (min, max)), None);
+        assert_eq!(job.stock, before);
+    }
+
+    #[test]
+    fn register_ops_are_always_cut_last() {
+        let reg = || StepOp { enabled: true, kind: OpKind::Register(RegisterOp { cutter: Cutter::C3x17, start_z: 0.0, z: -3.0, ..Default::default() }) };
+        let face = || StepOp { enabled: true, kind: OpKind::Face(FaceOp { z: -1.0, region: [0.0, 0.0, 20.0, 20.0], cutter: Cutter::C3x17, ..Default::default() }) };
+        // generated last, wherever it is in the list
+        let job = StepJob { ops: vec![reg(), face()], ..Default::default() };
+        let code = generate(&job, &Settings { safe_z: 10.0, ..Default::default() }).unwrap();
+        let (f, r) = (code.find("(op 2: Face").unwrap(), code.find("(op 1: Register").unwrap());
+        assert!(f < r, "register before the face op");
+        // and moved to the end of the list, the rest in their order
+        let mut ops = vec![reg(), face(), StepOp { enabled: false, ..face() }];
+        register_last(&mut ops);
+        assert!(matches!(ops[2].kind, OpKind::Register(_)) && ops[0].enabled && !ops[1].enabled);
     }
 
     /// Feed points of a register op's program.

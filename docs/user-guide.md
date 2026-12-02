@@ -47,6 +47,7 @@ The G-code updates by itself whenever you change something, so there is no Gener
 - **Red, faint:** rapid moves (G0).
 - **Blue:** milling, including boring holes for threads.
 - **Orange:** threading.
+- **Pink:** the Register op's cuts (its holes or the rectangle round the job), so they stand apart from the milling. Its **Register** checkbox shows when the program has a Register op.
 - **Cyan:** the move of the G-code line you clicked. A hollow dot marks where it starts, a filled dot where it ends.
 
 The checkboxes above the view switch each kind on or off. **Esc** clears the selection and the highlight.
@@ -333,15 +334,16 @@ Untick the thread item and the hole is cut by the other operations again. Mill t
 
 ### Register holes
 
-**➕ Register** at the top of the operations list adds registration round the job, so the stock can be turned over and put back in the same place. It goes first in the list, so it is cut while the stock is still held all round. **Type** picks what it cuts:
+**➕ Register** at the top of the operations list adds registration round the job, so the stock can be turned over and put back in the same place. It sits outside the normal order: it always stays at the end of the operations list and is always cut last, after every other operation. It has no ⬆ ⬇ arrows, and it moves to the end in jobs saved with it elsewhere. **Type** picks what it cuts:
 
 - **Holes** (default): four holes at the rectangle's corners, for example for dowel pins. The settings below are for holes.
-- **Tabbed rectangle:** the stock is cut to the rectangle (**Size X** × **Size Y**, 100 × 200 by default, round **Centre**), giving square reference edges to flip it against. It is cut as an outside profile: the tool runs outside the rectangle, climb milled, ramping in at the **Ramp angle**, **Depth per pass** at a time, at the **Feed**. A mill tab at the middle of each side holds it in the sheet. The tabs are 1 mm wide (along the cut), 1 mm high and 10 mm deep (across the cut) by default, standing on the stock bottom (**Tab bottom Z**). All four sizes are in the op's details. The tab depth must be at least the cutter Ø so the tab bridges the cut.
+- **Tabbed rectangle:** the stock is cut to the rectangle (**Size X** × **Size Y**, round **Centre**). Its size starts as the part's size rounded up to the next 10 mm in X and Y, for example 70 × 50 round a 60 × 40 part, and stays when you switch between the two rectangles. The cut gives square reference edges to flip it against. It is cut as an outside profile: the tool runs outside the rectangle, climb milled, ramping in at the **Ramp angle**, **Depth per pass** at a time, at the **Feed**. A mill tab at the middle of each side holds it in the sheet. The tabs are 1 mm wide (along the cut), 1 mm high and 10 mm deep (across the cut) by default, standing on the stock bottom (**Tab bottom Z**). All four sizes are in the op's details. The tab depth must be at least the cutter Ø so the tab bridges the cut.
 - **Rectangle (no tabs):** the same cut, right through.
+- **The stock with a rectangle:** while an enabled Register op cuts either rectangle, a box stock grows to take it. It gets room for the rectangle, the cut outside it and as much again past that (two cutter Ø each side). The stock you had is remembered: switching back to Holes, turning the op off or deleting it puts it back. Changes to the stock while it is grown are dropped then. A STEP model stock is left as it is.
 
 The warning below also applies to the rectangles: it shows if the rectangle doesn't go round the part's footprint.
 
-- **Pattern:** the holes sit at the corners of a rectangle, **Spacing X** × **Spacing Y** centre to centre (100 × 200 by default), round **Centre** (the stock centre by default). The details list the four hole positions. When the part moves (placement), the centre moves with it.
+- **Pattern:** the holes sit at the corners of a rectangle, **Spacing X** × **Spacing Y** centre to centre (100 × 100 by default, and again when you switch back to Holes), round **Centre** (the stock centre by default). The details list the four hole positions. When the part moves (placement), the centre moves with it.
 - **Hole Ø:** 4 mm by default. Each hole is helix-bored at the **Ramp angle**, as threaded holes are bored, and finishes with a flat revolution at the bottom. The feed and stepover are the hole-milling settings.
 - **Tool:** an end mill smaller than the hole. The default is the largest one up to 0.8 × the hole Ø: the 3.175 mm cutter for Ø4.
 - **Depth:** from **Start Z** (the stock top, which it follows) to **Bottom Z**. By default it goes through the stock by the overcut, into the spoilboard.

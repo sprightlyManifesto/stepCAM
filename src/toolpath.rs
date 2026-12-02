@@ -9,6 +9,8 @@ pub enum MoveKind {
     Rapid,
     Bore,
     Thread,
+    /// Cutting moves of a Register op (holes or rectangle round the job).
+    Register,
 }
 
 #[derive(Clone, Debug)]
@@ -91,9 +93,14 @@ pub fn parse(code: &str) -> Toolpath {
     let mut pending_tool: u32 = 0;
     let mut abs = true;
     let mut plane = 17u8;
+    // in a Register op: from its "(op N: Register ...)" comment to the next op's
+    let mut register = false;
 
     for (ln, raw) in code.lines().enumerate() {
         tp.by_line.push(Vec::new());
+        if let Some(rest) = raw.trim_start().strip_prefix("(op ") {
+            register = rest.split_once(": ").is_some_and(|(_, label)| label.starts_with("Register"));
+        }
         // strip ( comments ) and ; comments
         let mut line = String::with_capacity(raw.len());
         let mut depth = 0;
@@ -153,6 +160,7 @@ pub fn parse(code: &str) -> Toolpath {
             let e = [end[0].unwrap(), end[1].unwrap(), end[2].unwrap()];
             let kind = match motion {
                 0 => MoveKind::Rapid,
+                _ if register => MoveKind::Register,
                 _ if tool >= 11 => MoveKind::Thread,
                 _ => MoveKind::Bore,
             };
@@ -222,5 +230,20 @@ mod tests {
         let arc = tp.line_move(3).unwrap();
         assert!(arc.len() > 2 && arc[0] == [2.0, 0.0, 0.0]);
         assert!(tp.line_move(4).is_none() && tp.line_move(99).is_none());
+    }
+
+    #[test]
+    fn register_moves_are_their_own_kind() {
+        let code = "T4 M6\nG0 X0 Y0 Z5\n(op 1: Register 4 x D4 holes 100 x 100 to Z-3.5)\nG1 Z-1 F100\nG3 X0 Y0 I1 J0\nG0 Z5\n(op 2: Rough to Z-3 (1 mm layers))\nG1 Z-1\nG1 X5\n";
+        let tp = parse(code);
+        let kinds: Vec<MoveKind> = tp.paths.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, vec![MoveKind::Register, MoveKind::Rapid, MoveKind::Bore]);
+        // and in a generated program, every cut of the op is one
+        use crate::stepmill::*;
+        let op = RegisterOp { cutter: crate::model::Cutter::C3x17, start_z: 0.0, z: -3.0, ..Default::default() };
+        let job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Register(op) }], ..Default::default() };
+        let tp = parse(&generate(&job, &crate::model::Settings { safe_z: 10.0, ..Default::default() }).unwrap());
+        assert!(tp.paths.iter().any(|p| p.kind == MoveKind::Register));
+        assert!(tp.paths.iter().all(|p| matches!(p.kind, MoveKind::Register | MoveKind::Rapid)));
     }
 }
