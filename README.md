@@ -4,6 +4,11 @@ Generates G-code for a 3-axis mill from STEP models: facing, pocketing, profilin
 
     cargo run --release
 
+**Deploying:** `cargo build --release` makes one self-contained program, `target/release/stepcam` (`stepcam.exe` on Windows), that can be copied to another machine and run. The user guide and fonts are built in.
+
+- **Windows:** the C runtime is linked in (see [.cargo/config.toml](.cargo/config.toml)), so it needs no Visual C++ runtime installed. It is a GUI program, so no console window opens. Started from a terminal, its command-line output (usage, errors, `stepcam batch`) goes to that terminal. The prompt comes back straight away, so use `start /wait stepcam ...` in cmd to wait for it. It needs an OpenGL graphics driver, which Remote Desktop and some virtual machines lack.
+- **Linux:** it runs on distributions with a glibc at least as new as the one it was built on. Build on the oldest one you need to support.
+
 **CadQuery scripting:** [python/stepcam.py](python/stepcam.py) builds step milling jobs from a CadQuery script. It covers every Step Milling operation, and tabs and faces are picked with CadQuery selectors (see *Scripting from CadQuery* in the guide, and [python/example.py](python/example.py)).
 
 The user guide is [docs/user-guide.md](docs/user-guide.md). It is also built into the app: click **❓ Help** (top right) or press **F1** to open it at the section for the current tab, with a contents list and search.

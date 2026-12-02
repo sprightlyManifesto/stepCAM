@@ -1,0 +1,7 @@
+# Windows (MSVC): link the C runtime into stepcam.exe, so it runs without
+# the Visual C++ runtime (vcruntime140.dll) installed - copy and run.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

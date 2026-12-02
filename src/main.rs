@@ -1,5 +1,9 @@
 //! stepCAM - G-code generator for thread milling and 2.5D step milling.
 
+// Windows: a GUI program, so no console window opens behind it (see
+// attach_console for the command line)
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod batch;
 mod engrave;
 mod estimate;
@@ -24,7 +28,32 @@ use stepmill::{Entry, FaceOp, OriginXY, OriginZ, MillTab, OpKind, PocketOp, Prof
 use engrave::{EngraveOp, EngraveTool, HAlign, VAlign};
 use view3d::{ModelViz, Pick};
 
+/// Windows GUI programs get no console: when started from a terminal with
+/// nothing redirected, write to that terminal (usage, errors, batch output).
+/// Redirected output (pipes, files, as python/stepcam.py uses) is left alone.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(which: u32) -> isize;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    // SAFETY: plain Win32 calls with constant arguments
+    unsafe {
+        let none = |h: isize| h == 0 || h == -1;
+        if none(GetStdHandle(STD_OUTPUT_HANDLE)) && none(GetStdHandle(STD_ERROR_HANDLE)) {
+            // fails (harmlessly) when started from Explorer: no parent console
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    attach_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // headless: `stepcam batch spec.json` (used by python/stepcam.py)
     if args.first().map(String::as_str) == Some("batch") {
