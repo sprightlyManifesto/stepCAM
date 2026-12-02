@@ -108,7 +108,7 @@ Set the raw material with the **Stock X / Y / Z** inputs. It is drawn as an oran
 
 **⟲ [90°] ⟳** at the end of the Stock row turns the stock left (anticlockwise, seen from above) or right by the angle in the middle (90° by default). A box stock turns about the part's centre in 90° steps, so its X and Y sizes swap. A STEP model stock turns about its own centre by any angle.
 
-**▲** above and **▼** below the angle tilt the stock about the X axis by the same angle (▲: the +Y side up). A box stock tilts in 90° steps, so its Y and Z sizes swap. A STEP model stock tilts about its own centre by any angle. **↺ Reset**, shown for a STEP model stock, puts its turn and tilt back to 0 and keeps its shift.
+The turn controls form a cross round the angle: **⟲** and **⟳** either side, **▲** above and **▼** below, and **↺** in the top-right corner. **▲** and **▼** tilt the stock about the X axis by the same angle (▲: the +Y side up). A box stock tilts in 90° steps, so its Y and Z sizes swap. A STEP model stock tilts about its own centre by any angle. **↺**, shown for a STEP model stock, puts its turn and tilt back to 0 and keeps its shift.
 
 - **Offset** ticked (the default): the values are added to the part's bounding box. X and Y are split over both sides and Z goes on top. All zeros means the stock is exactly the part's box.
 - **Offset** unticked: the values are the absolute stock size, centred on the part in XY.
@@ -149,8 +149,8 @@ The **G-code origin** row sets program zero, the point that is X0 Y0 Z0 in the s
 
   New jobs take these modes from the **G-code origin (new jobs)** setting on the Tools & Settings tab. A job you open keeps its own.
 - **⟲ [90°] ⟳** turns the part left (anticlockwise, seen from above) or right about the G-code origin, by the angle in the middle (90° by default). Its operations, tabs and a STEP model stock turn with it, and the stock box is worked out again round it.
-- **▲** above and **▼** below the angle tilt the part about the X axis by the same angle (▲: the +Y side up). The tilt keeps the part's XY centre and its top where they were. Its operations follow, as when it is laid flat; ops that no longer fit, such as edges that are no longer level, are turned off with a warning.
-- **↺ Reset** puts the part back as it is in the STEP file, in its own orientation and position.
+- **▲** above and **▼** below the angle (the same cross as the Stock row's) tilt the part about the X axis by the same angle (▲: the +Y side up). The tilt keeps the part's XY centre and its top where they were. Its operations follow, as when it is laid flat; ops that no longer fit, such as edges that are no longer level, are turned off with a warning.
+- **↺** (top right of the cross) puts the part back as it is in the STEP file, in its own orientation and position.
 - **X / Y / Z:** where the origin is, in model coordinates. The stock presets follow the stock when it changes. Typing a value makes that axis **Custom**.
 
 You can also set it from the model by right-clicking:

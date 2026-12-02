@@ -2229,32 +2229,56 @@ enum Turn {
     Reset,
 }
 
-/// ⟲ [▲ angle ▼] ⟳ ↺: turn `what` about Z by the angle (left / right),
-/// tilt it about X (up / down), or reset its rotation (`reset`: the hover
-/// text; None: no reset button).
+/// The turn controls as a cross round the angle, reset in the top right:
+///
+/// ```text
+///        ▲     ↺
+///   ⟲  [90°]   ⟳
+///        ▼
+/// ```
+///
+/// ⟲ ⟳ turn `what` about Z by the angle (left / right), ▲ ▼ tilt it about
+/// X, ↺ resets its rotation (`reset`: its hover text; None: no reset).
 fn turn_buttons(ui: &mut egui::Ui, angle: &mut f64, what: &str, reset: Option<&str>) -> Option<Turn> {
     let mut out = None;
-    if ui.button("⟲").on_hover_text(format!("Turn {what} left (anticlockwise, seen from above)")).clicked() {
-        out = Some(Turn::Z(*angle));
-    }
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        if ui.small_button("▲").on_hover_text(format!("Tilt {what} about the X axis by +{}° (+Y side up)", gcode::fmt(*angle))).clicked() {
-            out = Some(Turn::X(*angle));
+    let a = *angle;
+    let (side, mid) = (egui::vec2(24.0, 18.0), egui::vec2(64.0, 18.0));
+    let sym = |s: &str| egui::Button::new(s).small();
+    egui::Grid::new(("turn_cross", what)).num_columns(3).spacing([2.0, 1.0]).show(ui, |ui| {
+        // top: tilt up, reset
+        ui.add_sized(side, egui::Label::new(""));
+        if ui.add_sized(mid, sym("▲")).on_hover_text(format!("Tilt {what} about the X axis by +{}° (+Y side up)", gcode::fmt(a))).clicked() {
+            out = Some(Turn::X(a));
         }
-        ui.add(egui::DragValue::new(angle).range(0.0..=360.0).speed(1.0).max_decimals(3).suffix("°")).on_hover_text("Angle the turn (⟲ ⟳, about Z) and tilt (▲ ▼, about X) buttons turn by");
-        if ui.small_button("▼").on_hover_text(format!("Tilt {what} about the X axis by -{}° (+Y side down)", gcode::fmt(*angle))).clicked() {
-            out = Some(Turn::X(-*angle));
+        match reset {
+            Some(hover) => {
+                if ui.add_sized(side, sym("↺")).on_hover_text(hover).clicked() {
+                    out = Some(Turn::Reset);
+                }
+            }
+            None => {
+                ui.add_sized(side, egui::Label::new(""));
+            }
         }
+        ui.end_row();
+        // middle: turn left, the angle, turn right
+        if ui.add_sized(side, sym("⟲")).on_hover_text(format!("Turn {what} left by {}° (anticlockwise, seen from above)", gcode::fmt(a))).clicked() {
+            out = Some(Turn::Z(a));
+        }
+        ui.add_sized(mid, egui::DragValue::new(angle).range(0.0..=360.0).speed(1.0).max_decimals(3).suffix("°"))
+            .on_hover_text("Angle the turn (⟲ ⟳, about Z) and tilt (▲ ▼, about X) buttons turn by");
+        if ui.add_sized(side, sym("⟳")).on_hover_text(format!("Turn {what} right by {}° (clockwise, seen from above)", gcode::fmt(a))).clicked() {
+            out = Some(Turn::Z(-a));
+        }
+        ui.end_row();
+        // bottom: tilt down
+        ui.add_sized(side, egui::Label::new(""));
+        if ui.add_sized(mid, sym("▼")).on_hover_text(format!("Tilt {what} about the X axis by -{}° (+Y side down)", gcode::fmt(a))).clicked() {
+            out = Some(Turn::X(-a));
+        }
+        ui.add_sized(side, egui::Label::new(""));
+        ui.end_row();
     });
-    if ui.button("⟳").on_hover_text(format!("Turn {what} right (clockwise, seen from above)")).clicked() {
-        out = Some(Turn::Z(-*angle));
-    }
-    if let Some(hover) = reset {
-        if ui.button("↺ Reset").on_hover_text(hover).clicked() {
-            out = Some(Turn::Reset);
-        }
-    }
     out
 }
 
