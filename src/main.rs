@@ -41,7 +41,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 850.0])
-            .with_title("stepCAM"),
+            .with_title(concat!("stepCAM ", env!("CARGO_PKG_VERSION"))),
         ..Default::default()
     };
     eframe::run_native("stepCAM", options, Box::new(move |_cc| {
