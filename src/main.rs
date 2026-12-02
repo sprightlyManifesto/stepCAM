@@ -28,6 +28,11 @@ use stepmill::{Entry, FaceOp, OriginXY, OriginZ, MillTab, OpKind, PocketOp, Prof
 use engrave::{EngraveOp, EngraveTool, HAlign, VAlign};
 use view3d::{ModelViz, Pick};
 
+/// The app icon (assets/stepcam.png, drawn from assets/stepcam.svg).
+fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/stepcam.png")).unwrap_or_default()
+}
+
 /// Windows GUI programs get no console: when started from a terminal with
 /// nothing redirected, write to that terminal (usage, errors, batch output).
 /// Redirected output (pipes, files, as python/stepcam.py uses) is left alone.
@@ -70,7 +75,12 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1400.0, 850.0])
-            .with_title(concat!("stepCAM ", env!("CARGO_PKG_VERSION"))),
+            .with_title(concat!("stepCAM ", env!("CARGO_PKG_VERSION")))
+            // the desktop matches the window to stepCAM.desktop by this
+            // (StartupWMClass), and shows that file's icon (GNOME on Wayland)
+            .with_app_id("stepCAM")
+            // the window / taskbar icon elsewhere (Windows, X11)
+            .with_icon(app_icon()),
         ..Default::default()
     };
     eframe::run_native("stepCAM", options, Box::new(move |_cc| {
@@ -195,7 +205,7 @@ struct StepCamApp {
     stock_raw: Option<(String, step::Model)>,
     /// What the placed stock shape was built from (path, part placement,
     /// shift), and whether that worked.
-    stock_shape_key: Option<((String, step::Placement, u64, [f64; 3]), bool)>,
+    stock_shape_key: Option<((String, step::Placement, [u64; 2], [f64; 3]), bool)>,
     /// Angles in the stock and origin rows' turn controls (degrees).
     stock_turn: f64,
     part_turn: f64,
@@ -274,7 +284,7 @@ impl StepCamApp {
             self.job.step.stock_shape = None;
             return;
         }
-        let key = (sm.path.clone(), self.job.step.placement, sm.angle.to_bits(), sm.shift);
+        let key = (sm.path.clone(), self.job.step.placement, [sm.angle.to_bits(), sm.tilt.to_bits()], sm.shift);
         let built = self.stock_shape_key.as_ref().is_some_and(|(k, ok)| k == &key && (!ok || self.job.step.stock_shape.is_some()));
         if built {
             return;
@@ -291,7 +301,7 @@ impl StepCamApp {
             }
         }
         let raw = &self.stock_raw.as_ref().unwrap().1;
-        match stock::StockShape::new(raw, &self.job.step.placement, sm.angle, sm.shift) {
+        match stock::StockShape::new(raw, &self.job.step.placement, &sm) {
             Ok(shape) => {
                 self.job.step.stock_shape = Some(std::sync::Arc::new(shape));
                 self.stock_shape_key = Some((key, true));
@@ -926,10 +936,18 @@ impl StepCamApp {
                 self.job.step.stock_model = Default::default();
             }
             ui.separator();
-            turn = turn_buttons(ui, &mut self.stock_turn, "the stock");
+            let reset = self.job.step.stock_model.is_set().then_some("Put the stock model's turn and tilt back to 0 (its shift is kept)");
+            turn = turn_buttons(ui, &mut self.stock_turn, "the stock", reset);
         });
-        if let Some(d) = turn {
-            self.turn_stock(d);
+        match turn {
+            Some(Turn::Z(d)) => self.turn_stock(d),
+            Some(Turn::X(d)) => self.tilt_stock(d),
+            Some(Turn::Reset) => {
+                let sm = &mut self.job.step.stock_model;
+                (sm.angle, sm.tilt) = (0.0, 0.0);
+                self.set_status("Stock model turn and tilt reset", false);
+            }
+            None => {}
         }
         if browse {
             self.import_stock_model();
@@ -1062,6 +1080,53 @@ impl StepCamApp {
         self.set_status(format!("Stock turned {}°", gcode::fmt(deg)), false);
     }
 
+    /// Tilt the stock by `deg` about the X axis (+Y rises): a stock model
+    /// about its centre, a box (90° steps) by swapping its Y and Z sizes.
+    fn tilt_stock(&mut self, deg: f64) {
+        if self.job.step.stock_model.is_set() {
+            let sm = &mut self.job.step.stock_model;
+            sm.tilt = (sm.tilt + deg).rem_euclid(360.0);
+            if sm.tilt > 180.0 + 1e-9 {
+                sm.tilt -= 360.0;
+            }
+            let a = sm.tilt;
+            self.set_status(format!("Stock model tilted to {}° about X", gcode::fmt(a)), false);
+            return;
+        }
+        let q = deg / 90.0;
+        if (q - q.round()).abs() > 1e-9 {
+            self.set_status("A box stock tilts in 90° steps - pick a STEP model stock to tilt it by other angles", true);
+            return;
+        }
+        if q.round() as i64 % 2 != 0 {
+            let st = &mut self.job.step.stock;
+            if st.offset {
+                // the same stock box tilted: its Y size becomes the old Z size
+                if let Some(m) = &self.step_model {
+                    let (py, pz) = (m.max[1] - m.min[1], m.max[2] - m.min[2]);
+                    (st.y, st.z) = (pz + st.z - py, py + st.y - pz);
+                }
+            } else {
+                (st.y, st.z) = (st.z, st.y);
+            }
+        }
+        self.set_status(format!("Stock tilted {}° about X", gcode::fmt(deg)), false);
+    }
+
+    /// Tilt the part (and its operations) by `deg` about the X axis (+Y
+    /// rises), keeping its XY centre and its top where they are.
+    fn tilt_part(&mut self, deg: f64) {
+        let (Some(model), Some(raw)) = (&self.step_model, &self.step_raw) else { return };
+        let (s, c) = deg.to_radians().sin_cos();
+        let r = [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]];
+        let centre = |m: &step::Model| [(m.min[0] + m.max[0]) / 2.0, (m.min[1] + m.max[1]) / 2.0, m.max[2]];
+        let before = centre(model);
+        let rotated = self.job.step.placement.rotated(&r);
+        let after = centre(&raw.transformed(&rotated));
+        let moved = rotated.translated([before[0] - after[0], before[1] - after[1], before[2] - after[2]]);
+        self.apply_placement(moved, &format!("Part tilted {}° about X (centre and top kept)", gcode::fmt(deg)));
+    }
+
     /// Turn the part (and its operations and stock model) by `deg`
     /// (anticlockwise seen from above) about the G-code origin.
     fn turn_part(&mut self, deg: f64) {
@@ -1106,13 +1171,16 @@ impl StepCamApp {
             }
             ui.weak("right-click a face, edge or hole (or the origin marker) to set it");
             ui.separator();
-            turn = turn_buttons(ui, &mut self.part_turn, "the part about the G-code origin");
+            turn = turn_buttons(ui, &mut self.part_turn, "the part", Some("Put the part back as it is in the STEP file (its own orientation and position)"));
         });
         if let Some((a, b)) = stock {
             o.resolve(a, b);
         }
-        if let Some(d) = turn {
-            self.turn_part(d);
+        match turn {
+            Some(Turn::Z(d)) => self.turn_part(d),
+            Some(Turn::X(d)) => self.tilt_part(d),
+            Some(Turn::Reset) => self.menu_action(MenuAction::ResetPlacement),
+            None => {}
         }
     }
 
@@ -1138,7 +1206,7 @@ impl StepCamApp {
             }
             if ui
                 .add_enabled(have_model, egui::Button::new("➕ Register"))
-                .on_hover_text("Registration holes: 4 x Ø4 helix-bored through the stock on a 100 x 200 rectangle round the job (e.g. dowel pins to flip the stock). Added first in the list")
+                .on_hover_text("Registration round the job, to flip the stock with good references: 4 x Ø4 holes on a 100 x 200 rectangle (e.g. dowel pins), or the stock cut to the rectangle, with or without tabs (pick in its details). Added first in the list")
                 .on_disabled_hover_text("Import a STEP model first")
                 .clicked()
             {
@@ -1177,7 +1245,7 @@ impl StepCamApp {
             for (k, o) in ops.iter().enumerate() {
                 if let OpKind::Register(r) = &o.kind {
                     if o.enabled && r.hits_part(lo, hi) {
-                        finish_warn.push((k, "a registration hole is inside the part's footprint: space them wider or move the centre".into()));
+                        finish_warn.push((k, "the registration cut reaches into the part's footprint: make it bigger or move the centre".into()));
                     }
                 }
             }
@@ -2150,16 +2218,42 @@ fn edge_profile(model: &step::Model, edge: usize, stock_top: f64, settings: &Set
     })
 }
 
-/// ⟲ [angle] ⟳ : Some(+angle) to turn `what` left (anticlockwise seen from
-/// above), Some(-angle) to turn it right.
-fn turn_buttons(ui: &mut egui::Ui, angle: &mut f64, what: &str) -> Option<f64> {
+/// What the turn buttons ask for (degrees).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Turn {
+    /// About Z: + anticlockwise seen from above.
+    Z(f64),
+    /// About X: + raises +Y (right-hand rule).
+    X(f64),
+    /// Back to no rotation.
+    Reset,
+}
+
+/// ⟲ [▲ angle ▼] ⟳ ↺: turn `what` about Z by the angle (left / right),
+/// tilt it about X (up / down), or reset its rotation (`reset`: the hover
+/// text; None: no reset button).
+fn turn_buttons(ui: &mut egui::Ui, angle: &mut f64, what: &str, reset: Option<&str>) -> Option<Turn> {
     let mut out = None;
     if ui.button("⟲").on_hover_text(format!("Turn {what} left (anticlockwise, seen from above)")).clicked() {
-        out = Some(*angle);
+        out = Some(Turn::Z(*angle));
     }
-    ui.add(egui::DragValue::new(angle).range(0.0..=360.0).speed(1.0).max_decimals(3).suffix("°")).on_hover_text("Angle the turn buttons turn by");
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        if ui.small_button("▲").on_hover_text(format!("Tilt {what} about the X axis by +{}° (+Y side up)", gcode::fmt(*angle))).clicked() {
+            out = Some(Turn::X(*angle));
+        }
+        ui.add(egui::DragValue::new(angle).range(0.0..=360.0).speed(1.0).max_decimals(3).suffix("°")).on_hover_text("Angle the turn (⟲ ⟳, about Z) and tilt (▲ ▼, about X) buttons turn by");
+        if ui.small_button("▼").on_hover_text(format!("Tilt {what} about the X axis by -{}° (+Y side down)", gcode::fmt(*angle))).clicked() {
+            out = Some(Turn::X(-*angle));
+        }
+    });
     if ui.button("⟳").on_hover_text(format!("Turn {what} right (clockwise, seen from above)")).clicked() {
-        out = Some(-*angle);
+        out = Some(Turn::Z(-*angle));
+    }
+    if let Some(hover) = reset {
+        if ui.button("↺ Reset").on_hover_text(hover).clicked() {
+            out = Some(Turn::Reset);
+        }
     }
     out
 }
@@ -2292,6 +2386,8 @@ fn register_op(stock: ([f64; 3], [f64; 3]), settings: &Settings) -> stepmill::Re
         start_z: smax[2],
         z: smin[2] - settings.overcut.max(0.0),
         ramp_angle: settings.ramp_angle,
+        // a tabbed rectangle's tabs stand on the stock bottom
+        tab_z: smin[2],
         ..d
     }
 }
@@ -3074,10 +3170,24 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             t.angle = deg.to_radians();
         }
         OpKind::Register(r) => {
+            use stepmill::RegisterStyle;
+            ui.label("Type");
+            egui::ComboBox::from_id_salt(("register_style", i)).selected_text(r.style.name()).show_ui(ui, |ui| {
+                for k in RegisterStyle::ALL {
+                    ui.selectable_value(&mut r.style, k, k.name()).on_hover_text(k.hover());
+                }
+            });
+            ui.end_row();
             cutter_combo(ui, i, &mut r.cutter, cutters);
-            num(ui, "Hole Ø", &mut r.dia, 0.05, " mm", "Bored with a helix, then a flat revolution at the bottom");
-            num(ui, "Spacing X", &mut r.width, 1.0, " mm", "Centre to centre in X");
-            num(ui, "Spacing Y", &mut r.length, 1.0, " mm", "Centre to centre in Y");
+            let holes = r.style == RegisterStyle::Holes;
+            if holes {
+                num(ui, "Hole Ø", &mut r.dia, 0.05, " mm", "Bored with a helix, then a flat revolution at the bottom");
+                num(ui, "Spacing X", &mut r.width, 1.0, " mm", "Centre to centre in X");
+                num(ui, "Spacing Y", &mut r.length, 1.0, " mm", "Centre to centre in Y");
+            } else {
+                num(ui, "Size X", &mut r.width, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it");
+                num(ui, "Size Y", &mut r.length, 1.0, " mm", "The rectangle the stock is cut to: the tool runs outside it");
+            }
             ui.label("Centre");
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut r.centre[0]).speed(0.5).max_decimals(3).prefix("X "));
@@ -3086,12 +3196,26 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
             .response
             .on_hover_text("Middle of the rectangle (model coordinates; default: the stock centre)");
             ui.end_row();
-            num(ui, "Start Z", &mut r.start_z, 0.1, " mm", "Top of the holes (default: the stock top)");
-            num(ui, "Bottom Z", &mut r.z, 0.1, " mm", "Bottom of the holes (default: through the stock by the overcut)");
-            num(ui, "Ramp angle", &mut r.ramp_angle, 0.1, "°", "Helix descent angle");
-            ui.label("Holes");
-            ui.label(r.holes().iter().map(|h| format!("({}, {})", gcode::fmt(h[0]), gcode::fmt(h[1]))).collect::<Vec<_>>().join(" "));
-            ui.end_row();
+            num(ui, "Start Z", &mut r.start_z, 0.1, " mm", "Top of the cut (default: the stock top)");
+            num(ui, "Bottom Z", &mut r.z, 0.1, " mm", "Bottom of the cut (default: through the stock by the overcut)");
+            num(ui, "Ramp angle", &mut r.ramp_angle, 0.1, "°", if holes { "Helix descent angle" } else { "Angle the tool ramps down at along the cut" });
+            if holes {
+                ui.label("Holes");
+                ui.label(r.holes().iter().map(|h| format!("({}, {})", gcode::fmt(h[0]), gcode::fmt(h[1]))).collect::<Vec<_>>().join(" "));
+                ui.end_row();
+            } else {
+                num(ui, "Depth per pass", &mut r.depth_per_pass, 0.05, " mm", "");
+                num(ui, "Feed", &mut r.feed, 1.0, " mm/min", "");
+            }
+            if r.style == RegisterStyle::TabbedRectangle {
+                num(ui, "Tab width", &mut r.tab_width, 0.1, " mm", "Along the cut (default 1)");
+                num(ui, "Tab height", &mut r.tab_height, 0.1, " mm", "Up from the tab bottom (default 1)");
+                num(ui, "Tab depth", &mut r.tab_depth, 0.1, " mm", "Across the cut; at least the cutter Ø (default 10)");
+                num(ui, "Tab bottom Z", &mut r.tab_z, 0.1, " mm", "Where the tabs stand (default: the stock bottom)");
+                ui.label("Tabs");
+                ui.label(format!("4, middle of each side, Z{} to Z{}", gcode::fmt(r.tab_z), gcode::fmt(r.tab_z + r.tab_height)));
+                ui.end_row();
+            }
         }
         OpKind::Manual(m) => {
             let flat = m.flat();
@@ -3109,6 +3233,12 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_icon_loads() {
+        let i = app_icon();
+        assert_eq!((i.width, i.height, i.rgba.len()), (256, 256, 256 * 256 * 4));
+    }
+
     #[test]
     fn output_files_are_named_after_the_step_file() {
         let mut app = StepCamApp::default();
@@ -3710,6 +3840,43 @@ mod turn_and_warning_tests {
         assert_eq!(app.job.step.stock_model.angle, -135.0);
         app.regenerate_step_if_changed();
         assert!(app.job.step.stock_shape.is_some());
+    }
+
+    #[test]
+    fn tilting_the_part_and_stock_about_x_and_resetting() {
+        let mut app = app();
+        let before = app.step_model.as_ref().unwrap().clone();
+        let w = |m: &step::Model, k: usize| m.max[k] - m.min[k];
+        app.tilt_part(90.0);
+        let after = app.step_model.as_ref().unwrap().clone();
+        // Y and Z swap; X, the XY centre and the top stay
+        assert!((w(&after, 0) - w(&before, 0)).abs() < 1e-6);
+        assert!((w(&after, 1) - w(&before, 2)).abs() < 1e-6 && (w(&after, 2) - w(&before, 1)).abs() < 1e-6, "{:?} {:?}", after.min, after.max);
+        for k in 0..2 {
+            assert!(((after.min[k] + after.max[k]) - (before.min[k] + before.max[k])).abs() < 1e-6);
+        }
+        assert!((after.max[2] - before.max[2]).abs() < 1e-6);
+        // the turn buttons' reset: back as in the file
+        app.menu_action(MenuAction::ResetPlacement);
+        assert_eq!(app.job.step.placement, step::Placement::default());
+        // a box stock tilts in 90° steps: the same block, Y and Z sizes swapped
+        app.job.step.stock = stepmill::Stock { x: 4.0, y: 2.0, z: 1.0, offset: true, ..Default::default() };
+        let (a, b) = app.stock_box().unwrap();
+        app.tilt_stock(90.0);
+        let (c, d) = app.stock_box().unwrap();
+        assert!(((d[1] - c[1]) - (b[2] - a[2])).abs() < 1e-9 && ((d[2] - c[2]) - (b[1] - a[1])).abs() < 1e-9);
+        app.tilt_stock(30.0);
+        assert!(app.status_is_error, "a box only tilts in 90° steps");
+        // a stock model tilts by any angle: tilted 90°, its Y and Z sizes swap
+        app.job.step.stock_model = stock::StockModel { path: "testdata/pocket_block.step".into(), ..Default::default() };
+        app.regenerate_step_if_changed();
+        let flat = app.job.step.stock_shape.clone().unwrap();
+        app.tilt_stock(-90.0);
+        assert_eq!(app.job.step.stock_model.tilt, -90.0);
+        app.regenerate_step_if_changed();
+        let up = app.job.step.stock_shape.clone().unwrap();
+        let sz = |s: &stock::StockShape, k: usize| s.max[k] - s.min[k];
+        assert!((sz(&up, 1) - sz(&flat, 2)).abs() < 1e-6 && (sz(&up, 2) - sz(&flat, 1)).abs() < 1e-6);
     }
 
     #[test]

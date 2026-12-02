@@ -1,6 +1,6 @@
 [package]
 name = "stepcam"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "stepCAM - G-code generator for helical hole boring and thread milling"
 

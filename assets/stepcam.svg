@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f4a6d"/>
+      <stop offset="1" stop-color="#1b2b42"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f6"/>
+      <stop offset="1" stop-color="#b9c3ce"/>
+    </linearGradient>
+    <linearGradient id="tool" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#9aa6b2"/>
+      <stop offset="0.45" stop-color="#f4f6f8"/>
+      <stop offset="1" stop-color="#7d8995"/>
+    </linearGradient>
+  </defs>
+  <!-- tile -->
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="url(#bg)"/>
+  <!-- stepped part: high step on the left, the step being cut on the right -->
+  <path d="M36 214 V132 H120 V170 H220 V214 Z" fill="url(#metal)" stroke="#8b97a4" stroke-width="3" stroke-linejoin="round"/>
+  <!-- toolpath along the step floor -->
+  <path d="M132 160 H214" stroke="#ff8a3d" stroke-width="7" stroke-linecap="round" stroke-dasharray="1 14"/>
+  <!-- end mill: shank, then fluted body down to the step floor -->
+  <rect x="134" y="26" width="40" height="58" rx="5" fill="url(#tool)" stroke="#5f6b77" stroke-width="3"/>
+  <rect x="138" y="84" width="32" height="86" fill="url(#tool)" stroke="#5f6b77" stroke-width="3"/>
+  <g stroke="#5f6b77" stroke-width="3.5" stroke-linecap="round">
+    <path d="M139 96 L169 112"/>
+    <path d="M139 118 L169 134"/>
+    <path d="M139 140 L169 156"/>
+  </g>
+  <!-- chips -->
+  <g fill="#ffb067">
+    <circle cx="190" cy="150" r="5"/>
+    <circle cx="203" cy="138" r="3.5"/>
+    <circle cx="118" cy="122" r="3.5"/>
+  </g>
+</svg>

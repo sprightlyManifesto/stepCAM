@@ -177,6 +177,13 @@ class StepCamTests(unittest.TestCase):
         job.register(width=10, length=10)
         res = job.generate(str(self.out / "r2.nc"))
         self.assertTrue(any("footprint" in w for w in res.warnings), res.warnings)
+        # the stock cut to a rectangle round the part, with tabs
+        job = Job(plate())
+        job.register(style="tabbed_rectangle", width=60, length=50, tab_depth=8)
+        res = job.generate(str(self.out / "r3.nc"))
+        self.assertIn("Register rectangle 60 x 50", res.ops[0]["label"])
+        self.assertIn("4 tabs", res.ops[0]["label"])
+        self.assertFalse(any("footprint" in w for w in res.warnings), res.warnings)
 
     def test_adaptive_defaults_to_a_20_percent_stepover(self):
         part = plate()

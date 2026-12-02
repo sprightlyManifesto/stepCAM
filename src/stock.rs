@@ -15,10 +15,13 @@ pub struct StockModel {
     /// STEP file, in the same coordinates as the part's file (the part's
     /// placement is applied to it too). Empty = a box stock.
     pub path: String,
-    /// Turned by this much (degrees, anticlockwise seen from above) about
-    /// its centre after the placement.
+    /// Tilted by this much (degrees, about the X axis: +Y rises) about its
+    /// centre after the placement,
+    pub tilt: f64,
+    /// then turned by this much (degrees, anticlockwise seen from above)
+    /// about its centre,
     pub angle: f64,
-    /// Then moved by this much (mm).
+    /// then moved by this much (mm).
     pub shift: P3,
 }
 
@@ -66,13 +69,18 @@ impl StockShape {
     /// The stock model `raw` (as read from its file) with the part's
     /// placement `pl`, turned by `angle` degrees about its centre (seen from
     /// above), then moved by `shift`.
-    pub fn new(raw: &Model, pl: &Placement, angle: f64, shift: P3) -> Result<StockShape, String> {
+    pub fn new(raw: &Model, pl: &Placement, sm: &StockModel) -> Result<StockShape, String> {
+        let (angle, tilt, shift) = (sm.angle, sm.tilt, sm.shift);
         let m = raw.transformed(pl);
         let pts = m.faces.iter().flat_map(|f| f.tris.iter().flatten());
-        let (lo, hi) = pts.fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
-        let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let (lo, hi) = pts.fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), p| ([0, 1, 2].map(|k| lo[k].min(p[k])), [0, 1, 2].map(|k| hi[k].max(p[k]))));
+        let c = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
         let (sn, cs) = angle.to_radians().sin_cos();
+        let (tn, tc) = tilt.to_radians().sin_cos();
         let mv = |p: P3| {
+            // tilt about X through the centre, then turn about Z
+            let (y, z) = (p[1] - c[1], p[2] - c[2]);
+            let p = [p[0], c[1] + tc * y - tn * z, c[2] + tn * y + tc * z];
             let d = [p[0] - c[0], p[1] - c[1]];
             [c[0] + cs * d[0] - sn * d[1] + shift[0], c[1] + sn * d[0] + cs * d[1] + shift[1], p[2] + shift[2]]
         };

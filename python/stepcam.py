@@ -319,15 +319,23 @@ class Job:
         return self._add("rough", [], params, enabled=enabled)
 
     def register(self, *, enabled: bool = True, **params) -> "Job":
-        """Registration holes (Register on the Step Milling tab): four holes
-        helix-bored with an end mill on a rectangle round the job, e.g. for
-        dowel pins to flip the stock over.
+        """Registration round the job (Register on the Step Milling tab), to
+        flip the stock over and put it back in the same place.
+
+        style: "holes" (default: four holes helix-bored at the rectangle's
+        corners, e.g. for dowel pins), "tabbed_rectangle" (the stock cut to
+        the rectangle, square reference edges, held by a mill tab at the
+        bottom of each side) or "rectangle" (cut right through, no tabs).
 
         tool (end mill, default the largest up to 0.8 x the hole), dia
-        (default 4), width / length (X / Y spacing centre to centre, default
-        100 x 200), centre ([x, y], default the stock centre), start_z
-        (default the stock top), bottom_z (default through the stock by the
-        overcut), ramp_angle. A hole on the part gives a warning.
+        (default 4), width / length (X / Y: hole spacing centre to centre, or
+        the rectangle's size; default 100 x 200), centre ([x, y], default the
+        stock centre), start_z (default the stock top), bottom_z (default
+        through the stock by the overcut), ramp_angle; rectangles:
+        depth_per_pass, feed; tabbed: tab_width (along the cut, default 1),
+        tab_height (default 1), tab_depth (across the cut, default 10),
+        tab_z (the tabs' bottom, default the stock bottom). A cut reaching
+        into the part gives a warning.
         """
         return self._add("register", [], params, enabled=enabled)
 

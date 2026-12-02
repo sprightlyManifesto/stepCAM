@@ -13,7 +13,7 @@ use crate::model::{Cutter, Engraver, Settings};
 use cavalier_contours::polyline::*;
 use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use serde::{Deserialize, Serialize};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 pub type P2 = [f64; 2];
 pub type P3 = [f64; 3];
@@ -794,11 +794,47 @@ pub struct ThreadOp {
     pub group: crate::model::ThreadGroup,
 }
 
-/// Registration holes: four plain holes helically bored on a rectangle
-/// round the job (e.g. for dowel pins to flip the stock over).
+/// What a Register op cuts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RegisterStyle {
+    /// Four holes at the rectangle's corners.
+    #[default]
+    Holes,
+    /// The rectangle cut out round the job, held by a mill tab in the
+    /// middle of each side.
+    TabbedRectangle,
+    /// The rectangle cut out round the job, right through.
+    Rectangle,
+}
+
+impl RegisterStyle {
+    pub const ALL: [RegisterStyle; 3] = [RegisterStyle::Holes, RegisterStyle::TabbedRectangle, RegisterStyle::Rectangle];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RegisterStyle::Holes => "Holes",
+            RegisterStyle::TabbedRectangle => "Tabbed rectangle",
+            RegisterStyle::Rectangle => "Rectangle (no tabs)",
+        }
+    }
+
+    pub fn hover(self) -> &'static str {
+        match self {
+            RegisterStyle::Holes => "Four holes helix-bored at the rectangle's corners (e.g. for dowel pins)",
+            RegisterStyle::TabbedRectangle => "Cut the stock to the rectangle round the job, square edges to flip it against; a mill tab at the bottom of each side holds it in the sheet",
+            RegisterStyle::Rectangle => "Cut the stock to the rectangle round the job, square edges to flip it against, right through (no tabs)",
+        }
+    }
+}
+
+/// Registration round the job, to flip the stock over and put it back in
+/// the same place: four plain holes helically bored on a rectangle (e.g. for
+/// dowel pins), or the stock cut to the rectangle (square reference edges),
+/// with or without a mill tab on each side.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RegisterOp {
+    pub style: RegisterStyle,
     pub cutter: Cutter,
     /// Hole diameter (mm).
     pub dia: f64,
@@ -810,13 +846,38 @@ pub struct RegisterOp {
     /// Top of the holes and their bottom.
     pub start_z: f64,
     pub z: f64,
-    /// Helix descent angle (degrees).
+    /// Helix descent angle (degrees); the rectangle's ramp in.
     pub ramp_angle: f64,
+    /// Rectangle: depth per pass and feed.
+    pub depth_per_pass: f64,
+    pub feed: f64,
+    /// Tabbed rectangle: each tab's size along the cut, height and size
+    /// across the cut (mm), and the Z its bottom sits at.
+    pub tab_width: f64,
+    pub tab_height: f64,
+    pub tab_depth: f64,
+    pub tab_z: f64,
 }
 
 impl Default for RegisterOp {
     fn default() -> Self {
-        RegisterOp { cutter: Cutter::C3x17, dia: 4.0, width: 100.0, length: 200.0, centre: [0.0, 0.0], start_z: 0.0, z: -10.0, ramp_angle: 3.0 }
+        RegisterOp {
+            style: RegisterStyle::Holes,
+            cutter: Cutter::C3x17,
+            dia: 4.0,
+            width: 100.0,
+            length: 200.0,
+            centre: [0.0, 0.0],
+            start_z: 0.0,
+            z: -10.0,
+            ramp_angle: 3.0,
+            depth_per_pass: 1.0,
+            feed: 500.0,
+            tab_width: 1.0,
+            tab_height: 1.0,
+            tab_depth: 10.0,
+            tab_z: -10.0,
+        }
     }
 }
 
@@ -837,7 +898,7 @@ pub fn register_extent(job: &StepJob, copies: &[Placed], margin: f64) -> Option<
     for o in job.ops.iter().filter(|o| o.enabled) {
         let OpKind::Register(r) = &o.kind else { continue };
         let placed = RegisterOp { centre: register_centre(r, copies), ..r.clone() };
-        let e = r.dia / 2.0 + margin;
+        let e = r.reach() + margin;
         for h in placed.holes() {
             let (lo, hi) = out.get_or_insert(([h[0] - e, h[1] - e], [h[0] + e, h[1] + e]));
             *lo = [lo[0].min(h[0] - e), lo[1].min(h[1] - e)];
@@ -859,10 +920,66 @@ impl RegisterOp {
         crate::gcode::Bore { tool_dia: self.cutter.dia(), hole_dia: self.dia, top: self.start_z, depth: self.start_z - self.z, ramp_angle: self.ramp_angle }
     }
 
-    /// Holes that would cut into a part whose XY box is `min`..`max`.
+    /// Whether the cut would reach into a part whose XY box is `min`..`max`:
+    /// a hole over it, or the rectangle not round it.
     pub fn hits_part(&self, min: P3, max: P3) -> bool {
-        let r = self.dia / 2.0;
-        self.holes().iter().any(|h| h[0] + r > min[0] && h[0] - r < max[0] && h[1] + r > min[1] && h[1] - r < max[1])
+        if self.style == RegisterStyle::Holes {
+            let r = self.dia / 2.0;
+            return self.holes().iter().any(|h| h[0] + r > min[0] && h[0] - r < max[0] && h[1] + r > min[1] && h[1] - r < max[1]);
+        }
+        let [lo, _, hi, _] = self.holes();
+        !(lo[0] < min[0] && lo[1] < min[1] && hi[0] > max[0] && hi[1] > max[1])
+    }
+
+    /// How far the cut reaches past the rectangle's corners.
+    pub fn reach(&self) -> f64 {
+        match self.style {
+            RegisterStyle::Holes => self.dia / 2.0,
+            _ => self.cutter.dia(),
+        }
+    }
+
+    /// The rectangle as an outside profile, climb milled.
+    pub fn profile(&self, s: &Settings) -> ProfileOp {
+        ProfileOp {
+            path: self.holes().to_vec(),
+            closed: true,
+            edge_z: self.start_z,
+            side: ProfileSide::Outside,
+            z: self.z,
+            cutter: self.cutter,
+            feed: self.feed,
+            speed: s.spindle_rpm,
+            ramp_angle: self.ramp_angle,
+            start_z: self.start_z,
+            depth_per_pass: self.depth_per_pass,
+            direction: CutDir::Climb,
+            ..Default::default()
+        }
+    }
+
+    /// Tabbed rectangle: a tab at the middle of each side, across the cut
+    /// (centred on the tool's path), its bottom at `tab_z`.
+    pub fn tabs(&self) -> Vec<MillTab> {
+        if self.style != RegisterStyle::TabbedRectangle {
+            return vec![];
+        }
+        let [cx, cy] = self.centre;
+        let off = |half: f64| half + self.cutter.dia() / 2.0;
+        let (hx, hy) = (off(self.width / 2.0), off(self.length / 2.0));
+        [([cx, cy - hy], 0.0), ([cx + hx, cy], FRAC_PI_2), ([cx, cy + hy], 0.0), ([cx - hx, cy], FRAC_PI_2)]
+            .into_iter()
+            .map(|(p, angle)| MillTab {
+                center: [p[0], p[1], self.tab_z],
+                angle,
+                z_height: self.tab_height,
+                width: self.tab_width,
+                depth: self.tab_depth,
+                z_at: TabZ::Bottom(self.tab_z),
+                own_z: TabZ::Bottom(self.tab_z),
+                ..Default::default()
+            })
+            .collect()
     }
 }
 
@@ -870,6 +987,16 @@ impl RegisterOp {
 pub struct StepOp {
     pub enabled: bool,
     pub kind: OpKind,
+}
+
+impl OpKind {
+    /// A Register op that bores holes (not a rectangle).
+    pub fn register_holes(&self) -> Option<&RegisterOp> {
+        match self {
+            OpKind::Register(r) if r.style == RegisterStyle::Holes => Some(r),
+            _ => None,
+        }
+    }
 }
 
 impl StepOp {
@@ -908,7 +1035,11 @@ impl StepOp {
                 format!("Thread {} x{} - {} hole(s) from Z{}", t.group.thread.name(), fmt(t.group.thread.pitch()), n, fmt(t.group.start_z))
             }
             OpKind::Manual(m) => format!("Manual: {} ({} lines)", m.name, m.line_count()),
-            OpKind::Register(r) => format!("Register 4 x Ø{} holes {} x {} to Z{}", fmt(r.dia), fmt(r.width), fmt(r.length), fmt(r.z)),
+            OpKind::Register(r) => match r.style {
+                RegisterStyle::Holes => format!("Register 4 x Ø{} holes {} x {} to Z{}", fmt(r.dia), fmt(r.width), fmt(r.length), fmt(r.z)),
+                RegisterStyle::TabbedRectangle => format!("Register rectangle {} x {} to Z{}, 4 tabs", fmt(r.width), fmt(r.length), fmt(r.z)),
+                RegisterStyle::Rectangle => format!("Register rectangle {} x {} to Z{}", fmt(r.width), fmt(r.length), fmt(r.z)),
+            },
         }
     }
     /// Surface the op was made from (None for edge-based ops).
@@ -3810,16 +3941,33 @@ pub fn validate(op: &StepOp, s: &Settings, tabs_top: f64) -> Vec<String> {
             if c.ball {
                 e.push(format!("T{} is a ball nose: only Rough and Finish ops can use one", c.tool));
             }
-            if !(r.dia > c.dia() + 1e-9) {
+            let holes = r.style == RegisterStyle::Holes;
+            if holes && !(r.dia > c.dia() + 1e-9) {
                 e.push(format!("cutter Ø{} must be smaller than the hole Ø{}", fmt(c.dia()), fmt(r.dia)));
+            }
+            if !holes && !(r.depth_per_pass > 0.0 && r.feed > 0.0) {
+                e.push("depth per pass and feed must be > 0".into());
+            }
+            if r.style == RegisterStyle::TabbedRectangle {
+                if !(r.tab_width > 0.0 && r.tab_height > 0.0 && r.tab_depth > 0.0) {
+                    e.push("tab width, height and depth must be > 0".into());
+                } else if r.tab_depth < c.dia() {
+                    e.push(format!("tab depth {} must be at least the cutter Ø{} to bridge the cut", fmt(r.tab_depth), fmt(c.dia())));
+                }
+                if !(r.tab_z >= r.z - 1e-9 && r.tab_z + r.tab_height <= r.start_z + 1e-9) {
+                    e.push(format!("the tabs (Z{} to Z{}) must be within the cut (Z{} to Z{})", fmt(r.tab_z), fmt(r.tab_z + r.tab_height), fmt(r.z), fmt(r.start_z)));
+                }
             }
             if r.start_z <= r.z + 1e-9 {
                 e.push(format!("start Z {} must be above the bottom Z {}", fmt(r.start_z), fmt(r.z)));
             } else if r.start_z - r.z > c.flute_len() {
                 e.push(format!("depth {} exceeds cutter flute length {}", fmt(r.start_z - r.z), fmt(c.flute_len())));
             }
-            if !(r.width > r.dia && r.length > r.dia) {
+            if holes && !(r.width > r.dia && r.length > r.dia) {
                 e.push("hole spacing must be more than the hole Ø".into());
+            }
+            if !holes && !(r.width > 0.0 && r.length > 0.0) {
+                e.push("the rectangle's size must be > 0".into());
             }
             if !(r.ramp_angle > 0.0 && r.ramp_angle <= 45.0) {
                 e.push("ramp angle must be > 0 and <= 45 degrees".into());
@@ -4046,7 +4194,7 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
         }
         // registration holes: once round the whole job (centred on the
         // copies' centres when there are several)
-        if let OpKind::Register(r) = &op.kind {
+        if let Some(r) = op.kind.register_holes() {
             let placed = RegisterOp { centre: register_centre(r, offsets), ..r.clone() };
             let locs: Vec<(f64, f64)> = placed.holes().iter().map(|h| (h[0], h[1])).collect();
             w.line(String::new());
@@ -4108,8 +4256,18 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
             OpKind::Profile(p) => (mill(p.cutter), p.speed, p.start_z),
             OpKind::Rough(r) | OpKind::Finish(r) => (mill(r.cutter), r.speed, r.start_z),
             OpKind::Engrave(g) => ((g.tool.tool_number(), g.tool.width_at(g.depth) / 2.0, g.tool.describe()), g.speed, g.z),
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) | OpKind::Register(_) => unreachable!(),
+            // (a rectangle: register holes went above)
+            OpKind::Register(r) => (mill(r.cutter), s.spindle_rpm, r.start_z),
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
         };
+        // a register rectangle goes round the whole job once (centred on
+        // the copies), not round each copy
+        let placed_register = match &op.kind {
+            OpKind::Register(r) => Some(RegisterOp { centre: register_centre(r, offsets), ..r.clone() }),
+            _ => None,
+        };
+        let one = [Placed::default()];
+        let copies: &[Placed] = if placed_register.is_some() { &one } else { offsets };
         let retract = start_z.max(tabs_top) + s.clearance;
         let mut moves = match &op.kind {
             OpKind::Face(f) => face_moves(f, retract),
@@ -4137,7 +4295,11 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
                 Ok(m) => m,
                 Err(e) => return Err(vec![format!("op {}: {e}", i + 1)]),
             },
-            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) | OpKind::Register(_) => unreachable!(),
+            OpKind::Register(_) => match profile_moves(&placed_register.as_ref().unwrap().profile(s), retract) {
+                Ok(m) => m,
+                Err(e) => return Err(vec![format!("op {}: {e}", i + 1)]),
+            },
+            OpKind::Tab(_) | OpKind::Thread(_) | OpKind::Omit(_) | OpKind::Manual(_) => unreachable!(),
         };
         let start = match moves.first() {
             Some(Mv::Rapid(p)) | Some(Mv::Feed(p, _)) => [p[0], p[1], s.safe_z],
@@ -4154,17 +4316,21 @@ pub fn generate_at(job: &StepJob, s: &Settings, copies: &[Placed], origin: P3) -
         for t in &tabs {
             moves = apply_tab(&moves, start, t, tool_r);
         }
+        // a tabbed register rectangle's own tabs
+        for t in placed_register.iter().flat_map(|r| r.tabs()) {
+            moves = apply_tab(&moves, start, &t, tool_r);
+        }
 
         w.line(String::new());
         w.change(s, t, &tool_desc, speed);
         w.line(format!("(op {}: {})", i + 1, op.label()));
         // each copy, nearest first
-        let mut left: Vec<(usize, Placed)> = offsets.iter().copied().enumerate().collect();
+        let mut left: Vec<(usize, Placed)> = copies.iter().copied().enumerate().collect();
         let s2 = [start[0], start[1]];
         while !left.is_empty() {
             let k = (0..left.len()).min_by(|&a, &b| d2(left[a].1.apply(s2), here).total_cmp(&d2(left[b].1.apply(s2), here))).unwrap();
             let (n, o) = left.remove(k);
-            if offsets.len() > 1 {
+            if copies.len() > 1 {
                 w.line(format!("(copy {})", n + 1));
             }
             let at = |p: P3| o.apply3(p);
@@ -6443,5 +6609,62 @@ mod register_tests {
         assert!(!op.hits_part([-30.0, -70.0, -5.0], [50.0, 110.0, 0.0]));
         let bad = StepOp { enabled: true, kind: OpKind::Register(RegisterOp { cutter: Cutter::C3_175x17, dia: 3.0, ..op }) };
         assert!(validate(&bad, &s, f64::NEG_INFINITY).iter().any(|e| e.contains("smaller than the hole")));
+    }
+
+    /// Feed points of a register op's program.
+    fn register_feeds(op: &RegisterOp) -> Vec<[f32; 3]> {
+        let st = StepOp { enabled: true, kind: OpKind::Register(op.clone()) };
+        let s = Settings { safe_z: 10.0, ..Default::default() };
+        assert!(validate(&st, &s, f64::NEG_INFINITY).is_empty(), "{:?}", validate(&st, &s, f64::NEG_INFINITY));
+        let code = generate(&StepJob { ops: vec![st], ..Default::default() }, &s).unwrap();
+        let tp = crate::toolpath::parse(&code);
+        // every 0.1 mm along the cuts
+        let mut out = vec![];
+        for p in tp.paths.iter().filter(|p| p.kind != crate::toolpath::MoveKind::Rapid) {
+            for w in p.pts.windows(2) {
+                let l = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2) + (w[1][2] - w[0][2]).powi(2)).sqrt();
+                let n = (l / 0.1).ceil().max(1.0) as usize;
+                for k in 0..=n {
+                    let t = k as f32 / n as f32;
+                    out.push([0, 1, 2].map(|a| w[0][a] + (w[1][a] - w[0][a]) * t));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn register_rectangles_cut_round_the_job_with_tabs() {
+        // 60 x 40 round X10 Y20, 3 mm stock, Ø3 cutter (path 1.5 outside)
+        let op = RegisterOp { style: RegisterStyle::Rectangle, cutter: Cutter::C3x17, width: 60.0, length: 40.0, centre: [10.0, 20.0], start_z: 0.0, z: -3.5, tab_z: -3.0, ..Default::default() };
+        assert!(op.hits_part([-10.0, 0.0, -3.0], [41.0, 30.0, 0.0]));
+        assert!(!op.hits_part([-10.0, 5.0, -3.0], [30.0, 30.0, 0.0]));
+        let outside = |q: &[f32; 3]| {
+            let (dx, dy) = (((q[0] as f64 - 10.0).abs() - 30.0).max(0.0), ((q[1] as f64 - 20.0).abs() - 20.0).max(0.0));
+            dx.hypot(dy)
+        };
+        let feeds = register_feeds(&op);
+        // every cut is a tool radius outside the rectangle (round its corners), down to Z-3.5
+        for q in &feeds {
+            assert!((outside(q) - 1.5).abs() < 0.02, "{q:?} is {} outside", outside(q));
+        }
+        let low = |f: &[[f32; 3]]| f.iter().map(|q| q[2]).fold(f32::MAX, f32::min);
+        assert!((low(&feeds) + 3.5).abs() < 1e-4);
+        // tabbed: the cut lifts over a 1 wide, 1 high tab at the middle of each side
+        let tabbed = RegisterOp { style: RegisterStyle::TabbedRectangle, ..op.clone() };
+        assert_eq!(tabbed.tabs().len(), 4);
+        assert_eq!((tabbed.tab_width, tabbed.tab_height, tabbed.tab_depth), (1.0, 1.0, 10.0));
+        let feeds = register_feeds(&tabbed);
+        let mids = [[10.0, -1.5], [41.5, 20.0], [10.0, 41.5], [-21.5, 20.0]];
+        for m in mids {
+            let near: Vec<_> = feeds.iter().filter(|q| (q[0] as f64 - m[0]).hypot(q[1] as f64 - m[1]) < 0.5 + 1.5 - 0.05).collect();
+            assert!(!near.is_empty(), "no cut by the tab at {m:?}");
+            assert!(near.iter().all(|q| q[2] >= -2.0 - 1e-4), "cut into the tab at {m:?}: {:?}", near.iter().map(|q| q[2]).fold(f32::MAX, f32::min));
+        }
+        // away from the tabs it still goes to the bottom
+        assert!(feeds.iter().any(|q| (q[2] + 3.5).abs() < 1e-4 && (q[0] - 25.0).abs() < 2.0));
+        // a tab narrower than the cut is refused
+        let bad = StepOp { enabled: true, kind: OpKind::Register(RegisterOp { tab_depth: 2.0, ..tabbed }) };
+        assert!(validate(&bad, &Settings::default(), f64::NEG_INFINITY).iter().any(|e| e.contains("bridge the cut")));
     }
 }

@@ -8,6 +8,7 @@ Generates G-code for a 3-axis mill from STEP models: facing, pocketing, profilin
 
 - **Windows:** the C runtime is linked in (see [.cargo/config.toml](.cargo/config.toml)), so it needs no Visual C++ runtime installed. It is a GUI program, so no console window opens. Started from a terminal, its command-line output (usage, errors, `stepcam batch`) goes to that terminal. The prompt comes back straight away, so use `start /wait stepcam ...` in cmd to wait for it. It needs an OpenGL graphics driver, which Remote Desktop and some virtual machines lack.
 - **Linux:** it runs on distributions with a glibc at least as new as the one it was built on. Build on the oldest one you need to support.
+- **Linux desktop:** `./install-desktop.sh` adds stepCAM to the app grid with its icon, so it can be pinned to the dock and offered for STEP files; without it GNOME shows a cog. Give it the program's path if it isn't `target/release/stepcam`, or use `--uninstall` to remove it. The icon is [assets/stepcam.svg](assets/stepcam.svg).
 
 **CadQuery scripting:** [python/stepcam.py](python/stepcam.py) builds step milling jobs from a CadQuery script. It covers every Step Milling operation, and tabs and faces are picked with CadQuery selectors (see *Scripting from CadQuery* in the guide, and [python/example.py](python/example.py)).
 

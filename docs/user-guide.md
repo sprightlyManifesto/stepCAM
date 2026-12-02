@@ -108,6 +108,8 @@ Set the raw material with the **Stock X / Y / Z** inputs. It is drawn as an oran
 
 **⟲ [90°] ⟳** at the end of the Stock row turns the stock left (anticlockwise, seen from above) or right by the angle in the middle (90° by default). A box stock turns about the part's centre in 90° steps, so its X and Y sizes swap. A STEP model stock turns about its own centre by any angle.
 
+**▲** above and **▼** below the angle tilt the stock about the X axis by the same angle (▲: the +Y side up). A box stock tilts in 90° steps, so its Y and Z sizes swap. A STEP model stock tilts about its own centre by any angle. **↺ Reset**, shown for a STEP model stock, puts its turn and tilt back to 0 and keeps its shift.
+
 - **Offset** ticked (the default): the values are added to the part's bounding box. X and Y are split over both sides and Z goes on top. All zeros means the stock is exactly the part's box.
 - **Offset** unticked: the values are the absolute stock size, centred on the part in XY.
 - **Part in stock:** where the part sits in the stock's height.
@@ -147,6 +149,8 @@ The **G-code origin** row sets program zero, the point that is X0 Y0 Z0 in the s
 
   New jobs take these modes from the **G-code origin (new jobs)** setting on the Tools & Settings tab. A job you open keeps its own.
 - **⟲ [90°] ⟳** turns the part left (anticlockwise, seen from above) or right about the G-code origin, by the angle in the middle (90° by default). Its operations, tabs and a STEP model stock turn with it, and the stock box is worked out again round it.
+- **▲** above and **▼** below the angle tilt the part about the X axis by the same angle (▲: the +Y side up). The tilt keeps the part's XY centre and its top where they were. Its operations follow, as when it is laid flat; ops that no longer fit, such as edges that are no longer level, are turned off with a warning.
+- **↺ Reset** puts the part back as it is in the STEP file, in its own orientation and position.
 - **X / Y / Z:** where the origin is, in model coordinates. The stock presets follow the stock when it changes. Typing a value makes that axis **Custom**.
 
 You can also set it from the model by right-clicking:
@@ -321,7 +325,13 @@ Untick the thread item and the hole is cut by the other operations again. Mill t
 
 ### Register holes
 
-**➕ Register** at the top of the operations list adds four registration holes, for example for dowel pins so the stock can be turned over and put back in the same place. It goes first in the list, so the holes are bored while the stock is still held all round.
+**➕ Register** at the top of the operations list adds registration round the job, so the stock can be turned over and put back in the same place. It goes first in the list, so it is cut while the stock is still held all round. **Type** picks what it cuts:
+
+- **Holes** (default): four holes at the rectangle's corners, for example for dowel pins. The settings below are for holes.
+- **Tabbed rectangle:** the stock is cut to the rectangle (**Size X** × **Size Y**, 100 × 200 by default, round **Centre**), giving square reference edges to flip it against. It is cut as an outside profile: the tool runs outside the rectangle, climb milled, ramping in at the **Ramp angle**, **Depth per pass** at a time, at the **Feed**. A mill tab at the middle of each side holds it in the sheet. The tabs are 1 mm wide (along the cut), 1 mm high and 10 mm deep (across the cut) by default, standing on the stock bottom (**Tab bottom Z**). All four sizes are in the op's details. The tab depth must be at least the cutter Ø so the tab bridges the cut.
+- **Rectangle (no tabs):** the same cut, right through.
+
+The warning below also applies to the rectangles: it shows if the rectangle doesn't go round the part's footprint.
 
 - **Pattern:** the holes sit at the corners of a rectangle, **Spacing X** × **Spacing Y** centre to centre (100 × 200 by default), round **Centre** (the stock centre by default). The details list the four hole positions. When the part moves (placement), the centre moves with it.
 - **Hole Ø:** 4 mm by default. Each hole is helix-bored at the **Ramp angle**, as threaded holes are bored, and finishes with a flat revolution at the bottom. The feed and stepover are the hole-milling settings.
@@ -329,7 +339,7 @@ Untick the thread item and the hole is cut by the other operations again. Mill t
 - **Depth:** from **Start Z** (the stock top, which it follows) to **Bottom Z**. By default it goes through the stock by the overcut, into the spoilboard.
 - **Copies:** with several copies on the Nest tab, there is one set of holes, centred on the copies.
 - **Simulator:** holes outside the stock are still shown. The simulated stock grows to take them in, 5 mm past the holes, as a sheet the stock's height. With a stock model, the extra area is flat at the stock top.
-- **Warning:** "⚠ a registration hole is inside the part's footprint" if a hole would cut into the part's bounding box. Space the holes wider or move the centre.
+- **Warning:** "⚠ the registration cut reaches into the part's footprint" if a hole would cut into the part's bounding box, or a rectangle doesn't go round it. Make it bigger or move the centre.
 
 ### Mill tabs
 

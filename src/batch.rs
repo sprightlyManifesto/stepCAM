@@ -176,7 +176,7 @@ fn run(spec: &Spec) -> (Value, i32) {
         job.rapid_above = r;
     }
     if let Some(sm) = spec.stock_model.as_ref().filter(|m| m.is_set()) {
-        let shape = step::load(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm.angle, sm.shift));
+        let shape = step::load(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm));
         match shape {
             Ok(sh) => job.stock_shape = Some(std::sync::Arc::new(sh)),
             Err(e) => return fail(vec![format!("stock model {}: {e}", sm.path)]),
@@ -240,7 +240,7 @@ fn run(spec: &Spec) -> (Value, i32) {
     for (k, o) in job.ops.iter().enumerate() {
         if let OpKind::Register(r) = &o.kind {
             if o.enabled && r.hits_part(model.min, model.max) {
-                warnings.push(format!("operation {} ({}): a registration hole is inside the part's footprint", k + 1, o.label()));
+                warnings.push(format!("operation {} ({}): the registration cut reaches into the part's footprint", k + 1, o.label()));
             }
         }
     }
@@ -607,7 +607,7 @@ fn enum_name(key: &str, v: &Value) -> Value {
     let Some(s) = v.as_str() else { return v.clone() };
     match key {
         // "square_spiral" / "square spiral" -> SquareSpiral
-        "strategy" | "entry" | "side" | "h_align" | "v_align" | "pattern" | "facing" | "face_pattern" | "rough_strategy" | "outside_dir" | "direction" => json!(s
+        "strategy" | "entry" | "side" | "h_align" | "v_align" | "pattern" | "facing" | "face_pattern" | "rough_strategy" | "outside_dir" | "direction" | "style" => json!(s
             .split(['_', ' ', '-'])
             .map(|w| {
                 let mut c = w.chars();

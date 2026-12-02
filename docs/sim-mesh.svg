@@ -1,0 +1,405 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="730" viewBox="0 0 1180 730" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#222"/></marker></defs>
+<style>
+.t{font-size:15px;font-weight:bold;fill:#222}
+.s{font-size:12px;fill:#444}
+.n{font-size:10px;fill:#333;text-anchor:start;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
+.cell{fill:none;stroke:#c8c8c8;stroke-width:1;stroke-dasharray:3 3}
+.edge{stroke:#2b5c9e;stroke-width:1.2;fill:none}
+.diag{stroke:#d0682a;stroke-width:1.2}
+.dot{fill:#222}
+</style>
+<text class="t" x="40" y="40">1. Top surface: one vertex per cell centre</text>
+<text class="s" x="40" y="60">8 × 8 cells → 7 × 7 squares between centres → 2 triangles each = 98 triangles</text>
+<rect x="40" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="412" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="412" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="366" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="366" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="320" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="320" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="320" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="320" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="320" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="320" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="320" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="320" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="274" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="274" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="274" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="274" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="274" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="274" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="274" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="274" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="228" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="228" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="228" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="228" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="228" width="46" height="46" fill="#bcd4ee" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="228" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="228" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="228" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="182" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="182" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="136" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="136" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="86" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="132" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="178" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="224" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="270" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="316" y="90" width="46" height="46" fill="#7d8fa6" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="362" y="90" width="46" height="46" fill="#e9e4d8" stroke="#c8c8c8" stroke-dasharray="3 3"/>
+<rect x="40" y="90" width="368" height="368" fill="none" stroke="#888" stroke-width="1.5"/>
+<polygon points="63.0,435.0 109.0,435.0 109.0,389.0 63.0,389.0" class="edge"/>
+<line x1="63.0" y1="435.0" x2="109.0" y2="389.0" class="diag"/>
+<polygon points="109.0,435.0 155.0,435.0 155.0,389.0 109.0,389.0" class="edge"/>
+<line x1="109.0" y1="435.0" x2="155.0" y2="389.0" class="diag"/>
+<polygon points="155.0,435.0 201.0,435.0 201.0,389.0 155.0,389.0" class="edge"/>
+<line x1="155.0" y1="435.0" x2="201.0" y2="389.0" class="diag"/>
+<polygon points="201.0,435.0 247.0,435.0 247.0,389.0 201.0,389.0" class="edge"/>
+<line x1="201.0" y1="435.0" x2="247.0" y2="389.0" class="diag"/>
+<polygon points="247.0,435.0 293.0,435.0 293.0,389.0 247.0,389.0" class="edge"/>
+<line x1="247.0" y1="435.0" x2="293.0" y2="389.0" class="diag"/>
+<polygon points="293.0,435.0 339.0,435.0 339.0,389.0 293.0,389.0" class="edge"/>
+<line x1="293.0" y1="435.0" x2="339.0" y2="389.0" class="diag"/>
+<polygon points="339.0,435.0 385.0,435.0 385.0,389.0 339.0,389.0" class="edge"/>
+<line x1="339.0" y1="435.0" x2="385.0" y2="389.0" class="diag"/>
+<polygon points="63.0,389.0 109.0,389.0 109.0,343.0 63.0,343.0" class="edge"/>
+<line x1="63.0" y1="389.0" x2="109.0" y2="343.0" class="diag"/>
+<polygon points="109.0,389.0 155.0,389.0 155.0,343.0 109.0,343.0" class="edge"/>
+<line x1="109.0" y1="389.0" x2="155.0" y2="343.0" class="diag"/>
+<polygon points="155.0,389.0 201.0,389.0 201.0,343.0 155.0,343.0" class="edge"/>
+<line x1="155.0" y1="389.0" x2="201.0" y2="343.0" class="diag"/>
+<polygon points="201.0,389.0 247.0,389.0 247.0,343.0 201.0,343.0" class="edge"/>
+<line x1="201.0" y1="389.0" x2="247.0" y2="343.0" class="diag"/>
+<polygon points="247.0,389.0 293.0,389.0 293.0,343.0 247.0,343.0" class="edge"/>
+<line x1="247.0" y1="389.0" x2="293.0" y2="343.0" class="diag"/>
+<polygon points="293.0,389.0 339.0,389.0 339.0,343.0 293.0,343.0" class="edge"/>
+<line x1="293.0" y1="389.0" x2="339.0" y2="343.0" class="diag"/>
+<polygon points="339.0,389.0 385.0,389.0 385.0,343.0 339.0,343.0" class="edge"/>
+<line x1="339.0" y1="389.0" x2="385.0" y2="343.0" class="diag"/>
+<polygon points="63.0,343.0 109.0,343.0 109.0,297.0 63.0,297.0" class="edge"/>
+<line x1="63.0" y1="343.0" x2="109.0" y2="297.0" class="diag"/>
+<polygon points="109.0,343.0 155.0,343.0 155.0,297.0 109.0,297.0" class="edge"/>
+<line x1="109.0" y1="343.0" x2="155.0" y2="297.0" class="diag"/>
+<polygon points="155.0,343.0 201.0,343.0 201.0,297.0 155.0,297.0" class="edge"/>
+<line x1="155.0" y1="343.0" x2="201.0" y2="297.0" class="diag"/>
+<polygon points="201.0,343.0 247.0,343.0 247.0,297.0 201.0,297.0" class="edge"/>
+<line x1="201.0" y1="343.0" x2="247.0" y2="297.0" class="diag"/>
+<polygon points="247.0,343.0 293.0,343.0 293.0,297.0 247.0,297.0" class="edge"/>
+<line x1="247.0" y1="343.0" x2="293.0" y2="297.0" class="diag"/>
+<polygon points="293.0,343.0 339.0,343.0 339.0,297.0 293.0,297.0" class="edge"/>
+<line x1="293.0" y1="343.0" x2="339.0" y2="297.0" class="diag"/>
+<polygon points="339.0,343.0 385.0,343.0 385.0,297.0 339.0,297.0" class="edge"/>
+<line x1="339.0" y1="343.0" x2="385.0" y2="297.0" class="diag"/>
+<polygon points="63.0,297.0 109.0,297.0 109.0,251.0 63.0,251.0" class="edge"/>
+<line x1="63.0" y1="297.0" x2="109.0" y2="251.0" class="diag"/>
+<polygon points="109.0,297.0 155.0,297.0 155.0,251.0 109.0,251.0" class="edge"/>
+<line x1="109.0" y1="297.0" x2="155.0" y2="251.0" class="diag"/>
+<polygon points="155.0,297.0 201.0,297.0 201.0,251.0 155.0,251.0" class="edge"/>
+<line x1="155.0" y1="297.0" x2="201.0" y2="251.0" class="diag"/>
+<polygon points="201.0,297.0 247.0,297.0 247.0,251.0 201.0,251.0" class="edge"/>
+<line x1="201.0" y1="297.0" x2="247.0" y2="251.0" class="diag"/>
+<polygon points="247.0,297.0 293.0,297.0 293.0,251.0 247.0,251.0" class="edge"/>
+<line x1="247.0" y1="297.0" x2="293.0" y2="251.0" class="diag"/>
+<polygon points="293.0,297.0 339.0,297.0 339.0,251.0 293.0,251.0" class="edge"/>
+<line x1="293.0" y1="297.0" x2="339.0" y2="251.0" class="diag"/>
+<polygon points="339.0,297.0 385.0,297.0 385.0,251.0 339.0,251.0" class="edge"/>
+<line x1="339.0" y1="297.0" x2="385.0" y2="251.0" class="diag"/>
+<polygon points="63.0,251.0 109.0,251.0 109.0,205.0 63.0,205.0" class="edge"/>
+<line x1="63.0" y1="251.0" x2="109.0" y2="205.0" class="diag"/>
+<polygon points="109.0,251.0 155.0,251.0 155.0,205.0 109.0,205.0" class="edge"/>
+<line x1="109.0" y1="251.0" x2="155.0" y2="205.0" class="diag"/>
+<polygon points="155.0,251.0 201.0,251.0 201.0,205.0 155.0,205.0" class="edge"/>
+<line x1="155.0" y1="251.0" x2="201.0" y2="205.0" class="diag"/>
+<polygon points="201.0,251.0 247.0,251.0 247.0,205.0 201.0,205.0" class="edge"/>
+<line x1="201.0" y1="251.0" x2="247.0" y2="205.0" class="diag"/>
+<polygon points="247.0,251.0 293.0,251.0 293.0,205.0 247.0,205.0" class="edge"/>
+<line x1="247.0" y1="251.0" x2="293.0" y2="205.0" class="diag"/>
+<polygon points="293.0,251.0 339.0,251.0 339.0,205.0 293.0,205.0" class="edge"/>
+<line x1="293.0" y1="251.0" x2="339.0" y2="205.0" class="diag"/>
+<polygon points="339.0,251.0 385.0,251.0 385.0,205.0 339.0,205.0" class="edge"/>
+<line x1="339.0" y1="251.0" x2="385.0" y2="205.0" class="diag"/>
+<polygon points="63.0,205.0 109.0,205.0 109.0,159.0 63.0,159.0" class="edge"/>
+<line x1="63.0" y1="205.0" x2="109.0" y2="159.0" class="diag"/>
+<polygon points="109.0,205.0 155.0,205.0 155.0,159.0 109.0,159.0" class="edge"/>
+<line x1="109.0" y1="205.0" x2="155.0" y2="159.0" class="diag"/>
+<polygon points="155.0,205.0 201.0,205.0 201.0,159.0 155.0,159.0" class="edge"/>
+<line x1="155.0" y1="205.0" x2="201.0" y2="159.0" class="diag"/>
+<polygon points="201.0,205.0 247.0,205.0 247.0,159.0 201.0,159.0" class="edge"/>
+<line x1="201.0" y1="205.0" x2="247.0" y2="159.0" class="diag"/>
+<polygon points="247.0,205.0 293.0,205.0 293.0,159.0 247.0,159.0" class="edge"/>
+<line x1="247.0" y1="205.0" x2="293.0" y2="159.0" class="diag"/>
+<polygon points="293.0,205.0 339.0,205.0 339.0,159.0 293.0,159.0" class="edge"/>
+<line x1="293.0" y1="205.0" x2="339.0" y2="159.0" class="diag"/>
+<polygon points="339.0,205.0 385.0,205.0 385.0,159.0 339.0,159.0" class="edge"/>
+<line x1="339.0" y1="205.0" x2="385.0" y2="159.0" class="diag"/>
+<polygon points="63.0,159.0 109.0,159.0 109.0,113.0 63.0,113.0" class="edge"/>
+<line x1="63.0" y1="159.0" x2="109.0" y2="113.0" class="diag"/>
+<polygon points="109.0,159.0 155.0,159.0 155.0,113.0 109.0,113.0" class="edge"/>
+<line x1="109.0" y1="159.0" x2="155.0" y2="113.0" class="diag"/>
+<polygon points="155.0,159.0 201.0,159.0 201.0,113.0 155.0,113.0" class="edge"/>
+<line x1="155.0" y1="159.0" x2="201.0" y2="113.0" class="diag"/>
+<polygon points="201.0,159.0 247.0,159.0 247.0,113.0 201.0,113.0" class="edge"/>
+<line x1="201.0" y1="159.0" x2="247.0" y2="113.0" class="diag"/>
+<polygon points="247.0,159.0 293.0,159.0 293.0,113.0 247.0,113.0" class="edge"/>
+<line x1="247.0" y1="159.0" x2="293.0" y2="113.0" class="diag"/>
+<polygon points="293.0,159.0 339.0,159.0 339.0,113.0 293.0,113.0" class="edge"/>
+<line x1="293.0" y1="159.0" x2="339.0" y2="113.0" class="diag"/>
+<polygon points="339.0,159.0 385.0,159.0 385.0,113.0 339.0,113.0" class="edge"/>
+<line x1="339.0" y1="159.0" x2="385.0" y2="113.0" class="diag"/>
+<circle cx="63.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="448.0">0</text>
+<circle cx="109.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="448.0">0</text>
+<circle cx="155.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="448.0">0</text>
+<circle cx="201.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="448.0">0</text>
+<circle cx="247.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="448.0">0</text>
+<circle cx="293.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="448.0">0</text>
+<circle cx="339.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="448.0">-3</text>
+<circle cx="385.0" cy="435.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="448.0">0</text>
+<circle cx="63.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="402.0">0</text>
+<circle cx="109.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="402.0">0</text>
+<circle cx="155.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="402.0">0</text>
+<circle cx="201.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="402.0">0</text>
+<circle cx="247.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="402.0">0</text>
+<circle cx="293.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="402.0">0</text>
+<circle cx="339.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="402.0">-3</text>
+<circle cx="385.0" cy="389.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="402.0">0</text>
+<circle cx="63.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="356.0">0</text>
+<circle cx="109.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="356.0">0</text>
+<circle cx="155.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="356.0">-1</text>
+<circle cx="201.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="356.0">-1</text>
+<circle cx="247.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="356.0">-1</text>
+<circle cx="293.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="356.0">0</text>
+<circle cx="339.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="356.0">-3</text>
+<circle cx="385.0" cy="343.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="356.0">0</text>
+<circle cx="63.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="310.0">0</text>
+<circle cx="109.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="310.0">0</text>
+<circle cx="155.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="310.0">-1</text>
+<circle cx="201.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="310.0">-1</text>
+<circle cx="247.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="310.0">-1</text>
+<circle cx="293.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="310.0">0</text>
+<circle cx="339.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="310.0">-3</text>
+<circle cx="385.0" cy="297.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="310.0">0</text>
+<circle cx="63.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="264.0">0</text>
+<circle cx="109.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="264.0">0</text>
+<circle cx="155.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="264.0">-1</text>
+<circle cx="201.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="264.0">-1</text>
+<circle cx="247.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="264.0">-1</text>
+<circle cx="293.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="264.0">0</text>
+<circle cx="339.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="264.0">-3</text>
+<circle cx="385.0" cy="251.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="264.0">0</text>
+<circle cx="63.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="218.0">0</text>
+<circle cx="109.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="218.0">0</text>
+<circle cx="155.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="218.0">0</text>
+<circle cx="201.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="218.0">0</text>
+<circle cx="247.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="218.0">0</text>
+<circle cx="293.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="218.0">0</text>
+<circle cx="339.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="218.0">-3</text>
+<circle cx="385.0" cy="205.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="218.0">0</text>
+<circle cx="63.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="172.0">0</text>
+<circle cx="109.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="172.0">0</text>
+<circle cx="155.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="172.0">0</text>
+<circle cx="201.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="172.0">0</text>
+<circle cx="247.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="172.0">0</text>
+<circle cx="293.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="172.0">0</text>
+<circle cx="339.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="172.0">-3</text>
+<circle cx="385.0" cy="159.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="172.0">0</text>
+<circle cx="63.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="67.0" y="126.0">0</text>
+<circle cx="109.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="113.0" y="126.0">0</text>
+<circle cx="155.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="159.0" y="126.0">0</text>
+<circle cx="201.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="205.0" y="126.0">0</text>
+<circle cx="247.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="251.0" y="126.0">0</text>
+<circle cx="293.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="297.0" y="126.0">0</text>
+<circle cx="339.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="343.0" y="126.0">-3</text>
+<circle cx="385.0" cy="113.0" r="2.6" class="dot"/>
+<text class="n" x="389.0" y="126.0">0</text>
+<text class="s" x="59.0" y="453.0" font-weight="bold">a</text>
+<text class="s" x="105.0" y="453.0" font-weight="bold">b</text>
+<text class="s" x="114.0" y="384.0" font-weight="bold">c</text>
+<text class="s" x="49.0" y="384.0" font-weight="bold">d</text>
+<line x1="40" y1="480" x2="80" y2="480" stroke="#222" marker-end="url(#ar)"/>
+<line x1="40" y1="480" x2="40" y2="440" stroke="#222" marker-end="url(#ar)"/>
+<text class="s" x="86" y="484">X</text><text class="s" x="36" y="436">Y</text>
+<rect x="40" y="508" width="14" height="14" fill="#e9e4d8" stroke="#999"/><text class="s" x="60" y="520">stock top Z0</text>
+<rect x="175" y="508" width="14" height="14" fill="#bcd4ee" stroke="#999"/><text class="s" x="195" y="520">pocket floor Z-1</text>
+<rect x="310" y="508" width="14" height="14" fill="#7d8fa6" stroke="#999"/><text class="s" x="330" y="520">slot to the bottom Z-3</text>
+<line x1="40" y1="540" x2="64" y2="540" class="edge"/><text class="s" x="70" y="544">square edges</text>
+<line x1="170" y1="540" x2="194" y2="540" class="diag"/><text class="s" x="200" y="544">diagonal a→c: triangles (a, b, c) and (a, c, d)</text>
+<text class="s" x="40" y="564">Numbers: the height stored for each cell. Dashed squares: the cells; the mesh</text>
+<text class="s" x="40" y="580">runs through their centres, so its edge is half a cell inside the stock box.</text>
+<text class="t" x="520" y="40">2. Bottom: a fan from its centre</text>
+<text class="s" x="520" y="60">28 boundary vertices → 28 triangles, all at the stock bottom (Z-3)</text>
+<polygon points="535.0,315.0 565.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="565.0,315.0 595.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="595.0,315.0 625.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="625.0,315.0 655.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="655.0,315.0 685.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="685.0,315.0 715.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="715.0,315.0 745.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,315.0 745.0,285.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,285.0 745.0,255.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,255.0 745.0,225.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,225.0 745.0,195.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,195.0 745.0,165.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,165.0 745.0,135.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,135.0 745.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="745.0,105.0 715.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="715.0,105.0 685.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="685.0,105.0 655.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="655.0,105.0 625.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="625.0,105.0 595.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="595.0,105.0 565.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="565.0,105.0 535.0,105.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,105.0 535.0,135.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,135.0 535.0,165.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,165.0 535.0,195.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,195.0 535.0,225.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,225.0 535.0,255.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,255.0 535.0,285.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<polygon points="535.0,285.0 535.0,315.0 640.0,210.0" fill="#f3efe6" stroke="#2b5c9e" stroke-width="0.9"/>
+<circle cx="535.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="565.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="595.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="625.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="655.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="685.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="715.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="315.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="285.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="255.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="225.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="195.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="165.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="135.0" r="2.4" class="dot"/>
+<circle cx="745.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="715.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="685.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="655.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="625.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="595.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="565.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="105.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="135.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="165.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="195.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="225.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="255.0" r="2.4" class="dot"/>
+<circle cx="535.0" cy="285.0" r="2.4" class="dot"/>
+<circle cx="640.0" cy="210.0" r="3.2" fill="#d0682a"/><text class="s" x="648.0" y="204.0">centre</text>
+<text class="s" x="520" y="354">Each boundary edge meets exactly one wall triangle</text>
+<text class="s" x="520" y="370">and one fan triangle, so the mesh has no gaps or T-joins.</text>
+<text class="t" x="520" y="440">3. Section along one row of cells (the 4th row up)</text>
+<text class="s" x="520" y="460">Side walls hang from the edge vertices to the bottom: 2 triangles per boundary edge</text>
+<polygon points="551.5,500.0 614.5,500.0 677.5,542.0 740.5,542.0 803.5,542.0 866.5,500.0 929.5,626.0 992.5,500.0 992.5,626.0 551.5,626.0" fill="#e9e4d8" stroke="none"/>
+<polyline points="551.5,500.0 614.5,500.0 677.5,542.0 740.5,542.0 803.5,542.0 866.5,500.0 929.5,626.0 992.5,500.0" fill="none" stroke="#2b5c9e" stroke-width="2"/>
+<line x1="551.5" y1="500.0" x2="551.5" y2="626.0" stroke="#2b8a3e" stroke-width="3"/>
+<line x1="992.5" y1="500.0" x2="992.5" y2="626.0" stroke="#2b8a3e" stroke-width="3"/>
+<line x1="551.5" y1="626.0" x2="992.5" y2="626.0" stroke="#d0682a" stroke-width="2"/>
+<circle cx="551.5" cy="500.0" r="3" class="dot"/><text class="n" x="547.5" y="492.0">0</text>
+<circle cx="614.5" cy="500.0" r="3" class="dot"/><text class="n" x="610.5" y="492.0">0</text>
+<circle cx="677.5" cy="542.0" r="3" class="dot"/><text class="n" x="673.5" y="534.0">-1</text>
+<circle cx="740.5" cy="542.0" r="3" class="dot"/><text class="n" x="736.5" y="534.0">-1</text>
+<circle cx="803.5" cy="542.0" r="3" class="dot"/><text class="n" x="799.5" y="534.0">-1</text>
+<circle cx="866.5" cy="500.0" r="3" class="dot"/><text class="n" x="862.5" y="492.0">0</text>
+<circle cx="929.5" cy="626.0" r="3" class="dot"/><text class="n" x="925.5" y="618.0">-3</text>
+<circle cx="992.5" cy="500.0" r="3" class="dot"/><text class="n" x="988.5" y="492.0">0</text>
+<text class="s" x="484" y="504">Z0</text><line x1="514" y1="500" x2="522" y2="500" stroke="#888"/>
+<text class="s" x="484" y="546">Z-1</text><line x1="514" y1="542" x2="522" y2="542" stroke="#888"/>
+<text class="s" x="484" y="630">Z-3</text><line x1="514" y1="626" x2="522" y2="626" stroke="#888"/>
+<line x1="528" y1="656" x2="552" y2="656" stroke="#2b5c9e" stroke-width="2"/><text class="s" x="558" y="660">top surface</text>
+<line x1="648" y1="656" x2="672" y2="656" stroke="#2b8a3e" stroke-width="3"/><text class="s" x="678" y="660">side walls</text>
+<line x1="763" y1="656" x2="787" y2="656" stroke="#d0682a" stroke-width="2"/><text class="s" x="793" y="660">bottom</text>
+<text class="s" x="520" y="682">One height per cell: walls between cells are slopes one cell wide, and nothing</text>
+<text class="s" x="520" y="698">can overhang. Walls: 28 edges × 2 = 56, less 4 with no height where the</text>
+<text class="s" x="520" y="714">slot meets the edge = 52. Total for this 8 × 8: 98 + 52 + 28 = 178 triangles.</text>
+</svg>
