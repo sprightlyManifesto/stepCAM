@@ -522,8 +522,8 @@ impl StepCamApp {
             self.set_status("Cannot save the nested G-code: fix the errors listed", true);
             return;
         }
-        let stem = std::path::Path::new(&self.step_gcode_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "step".into());
-        let Some(path) = rfd::FileDialog::new().set_title("Save nested G-code").add_filter("G-code", &["nc", "ngc", "gcode", "tap"]).set_file_name(format!("{stem}-nest.nc")).save_file() else { return };
+        let name = nest_file_name(&self.output_stem(), &self.job.nest);
+        let Some(path) = rfd::FileDialog::new().set_title("Save nested G-code").add_filter("G-code", &["nc", "ngc", "gcode", "tap"]).set_file_name(name).save_file() else { return };
         match std::fs::write(&path, &self.nest_gcode) {
             Ok(()) => self.set_status(format!("Saved nested G-code ({} copies) to {}", self.job.nest.copies.len(), path.display()), false),
             Err(e) => self.set_status(format!("Error saving {}: {e}", path.display()), true),
@@ -644,6 +644,29 @@ impl StepCamApp {
                 self.status.push_str(" - operations cleared (they belonged to the previous model)");
             }
             self.job.step.step_path = path;
+            if new_file {
+                self.name_outputs(true);
+            }
+        }
+    }
+
+    /// Name for output files: the STEP file's name, else the G-code file's.
+    fn output_stem(&self) -> String {
+        let stem = |p: &str| std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty());
+        stem(&self.job.step.step_path).or_else(|| stem(&self.step_gcode_path)).unwrap_or_else(|| "step".into())
+    }
+
+    /// Name the G-code file (and the job file, with `job`) after the STEP
+    /// file, keeping the folders they are in.
+    fn name_outputs(&mut self, job: bool) {
+        let stem = self.output_stem();
+        let rename = |path: &str, name: String| -> String {
+            let dir = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty());
+            dir.map_or(name.clone(), |d| d.join(&name).to_string_lossy().into_owned())
+        };
+        self.step_gcode_path = rename(&self.step_gcode_path, format!("{stem}.nc"));
+        if job {
+            self.job_path = rename(&self.job_path, format!("{stem}.stepcam.json"));
         }
     }
 
@@ -675,6 +698,8 @@ impl StepCamApp {
                 self.rough_cache = None;
                 let sp = self.job.step.step_path.clone();
                 if !sp.is_empty() {
+                    // its G-code is named after its model (the job file keeps its name)
+                    self.name_outputs(false);
                     let msg = self.status.clone();
                     if self.load_step_model(&sp) {
                         self.set_status(format!("{msg}; model {sp}"), false);
@@ -1644,6 +1669,8 @@ impl eframe::App for StepCamApp {
                 // registration holes outside the stock: simulate a sheet
                 // big enough to take them
                 let (step_stock, step_fill) = sim_sheet(step_stock, stepmill::register_extent(&self.job.step, &[stepmill::Placed::default()], SHEET_MARGIN));
+                let step_name = self.output_stem();
+                let nest_name = nest_file_name(&step_name, &self.job.nest);
                 let (nest_stock, nest_fill) = sim_sheet(nest_stock, stepmill::register_extent(&self.job.step, &nest_places, SHEET_MARGIN));
                 let inp = simview::Inputs {
                     step_code: if self.step_errors.is_empty() { &self.step_gcode } else { "" },
@@ -1658,6 +1685,8 @@ impl eframe::App for StepCamApp {
                     stock_tris: self.job.step.stock_shape.as_ref().filter(|_| self.job.step.stock_model.is_set()).map(|s| &s.tris[..]),
                     step_fill: &step_fill,
                     nest_fill: &nest_fill,
+                    step_name: &step_name,
+                    nest_name: nest_name.trim_end_matches(".nc"),
                 };
                 self.sim.ui(ui, &inp);
             }
@@ -2209,6 +2238,17 @@ fn pick_holes(model: &step::Model, fi: usize, sel_faces: &[usize]) -> HolePick {
 
 /// Roughing for the whole part in `stock`, with the cutter nearest the
 /// default Ø from the tool table.
+/// Suggested name for the nested G-code: "<stem>-nested<cols>x<rows>.nc"
+/// for a grid of copies, else "<stem>-nested<n>.nc" (n copies placed by hand).
+fn nest_file_name(stem: &str, nest: &nest::Nest) -> String {
+    let n = nest.copies.len();
+    if nest.cols * nest.rows == n && n > 0 {
+        format!("{stem}-nested{}x{}.nc", nest.cols, nest.rows)
+    } else {
+        format!("{stem}-nested{n}.nc")
+    }
+}
+
 /// Stock beyond the registration holes in the simulator (mm).
 const SHEET_MARGIN: f64 = 5.0;
 
@@ -3069,6 +3109,28 @@ fn op_params(ui: &mut egui::Ui, i: usize, kind: &mut OpKind, cutters: &[Cutter],
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn output_files_are_named_after_the_step_file() {
+        let mut app = StepCamApp::default();
+        assert_eq!(app.output_stem(), "step");
+        app.step_gcode_path = "out/step.nc".into();
+        app.job.step.step_path = "/parts/bracket.step".into();
+        app.name_outputs(true);
+        assert_eq!(app.step_gcode_path, std::path::Path::new("out").join("bracket.nc").to_string_lossy());
+        assert_eq!(app.job_path, "bracket.stepcam.json");
+        // loading a job keeps its own file name
+        app.job_path = "jobs/mine.stepcam.json".into();
+        app.job.step.step_path = "cyl.STEP".into();
+        app.name_outputs(false);
+        assert_eq!((app.step_gcode_path.as_str(), app.job_path.as_str()), (std::path::Path::new("out").join("cyl.nc").to_str().unwrap(), "jobs/mine.stepcam.json"));
+        // nested: the grid, or the count of copies placed by hand
+        let mut n = nest::Nest { cols: 3, rows: 2, ..Default::default() };
+        n.copies = vec![Default::default(); 6];
+        assert_eq!(nest_file_name("bracket", &n), "bracket-nested3x2.nc");
+        n.copies.pop();
+        assert_eq!(nest_file_name("bracket", &n), "bracket-nested5.nc");
+    }
+
     #[test]
     fn simulator_stock_takes_in_registration_holes() {
         use std::time::Duration;

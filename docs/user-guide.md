@@ -64,6 +64,7 @@ The checkboxes above the view switch each kind on or off. **Esc** clears the sel
   **Load** opens the job and re-imports the STEP model from that path. Keep the STEP file where it was, or re-import it. Thread groups in jobs saved with the old Thread Milling tab become thread milling items in the operations list, with their typed locations.
 - **Command line:** `stepcam part.stepcam.json` opens a job, and `stepcam -model part.step` (or `--model`, `-model=part.step`, or just `stepcam part.step`) imports a STEP model at start-up, as **Import STEP** does. Both can be given: the job is opened, then the model is loaded into it (a different model from the job's clears its operations).
 - **G-code file:** the step milling program. Saving is refused while the program has errors.
+- **File names:** importing a STEP file names the G-code file `<step name>.nc` and the job file `<step name>.stepcam.json`, in the folders they already point to. Loading a job names the G-code file after the job's STEP file; the job file keeps its name. You can still type any name.
 - **Settings file:** **💾 Save settings… / 📂 Load settings…** on the Tools & Settings tab store only the machining settings and tool tables. Use this to share one tool table between jobs.
 
 Typed paths are relative to the folder stepCAM was started from.
@@ -425,7 +426,7 @@ The Nest tab lays out copies of the step milling job on a larger sheet of stock,
 - **G-code origin:** by default the Step Milling tab's origin modes, applied to the sheet (bottom left of the sheet, say, rather than of one copy). Tick **Own origin** to pick other modes or type a position. The pink cross in the view marks it.
 - **Warnings:** copies that overlap, or that hang off the sheet, are outlined in red and listed.
 - **Program:** every op is cut on all the copies in turn, nearest copy next, so each tool is loaded once. A turned copy's cuts are turned with it, so they stay climb (or conventional) as programmed. Thread milling bores and threads every copy's holes in one go. The program marks each copy with a `(copy n)` comment.
-- **💾 Save nested G-code…** saves it, and **▶ Simulate** opens it in the Simulator tab, which compares the result with every copy of the part. The G-code panel shows the nested program while the Nest tab is open.
+- **💾 Save nested G-code…** saves it. The suggested name is `<step name>-nested<cols>x<rows>.nc` for a grid, for example `bracket-nested3x2.nc`, or `<step name>-nested<n>.nc` when the copies were placed by hand. **▶ Simulate** opens it in the Simulator tab, which compares the result with every copy of the part. The G-code panel shows the nested program while the Nest tab is open.
 
 The nest is saved with the job.
 
@@ -439,6 +440,7 @@ The Simulator plays a program against the stock and shows the material being cut
 - **Stock:** the step milling stock (shaped like the stock model, when there is one), the nest's sheet, or a box round the cutting moves for a file. Tick **Custom stock** to type the box in yourself.
 - **Detail:** how fine the simulated stock is: Low, Medium, High or Fine, with 150 to 800 cells along its longer side. Higher detail shows small features better but redraws more slowly.
 - **⟲ Restart:** starts again with fresh stock.
+- **💾 Export STL…:** saves the simulated stock as it is now as a binary STL mesh, in model coordinates. At the end of the program, that is the milled part. The suggested name is `<step name>-milled.stl`, `<step name>-nested<cols>x<rows>-milled.stl` for the nest, or the G-code file's name plus `-milled` for a file. The mesh is closed (top surface, sides and bottom), so it can be measured, compared with the model or opened in a slicer. Like the simulation, it is a height map: one height per cell at the current **Detail**, with no undercuts. Fine detail makes large files (about 64 MB at 800 × 800 cells).
 
 The simulation updates when the program, stock or tools change, and carries on from the same time.
 

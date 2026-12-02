@@ -76,6 +76,10 @@ pub struct Inputs<'a> {
     /// outside it (registration holes).
     pub step_fill: &'a [[P3; 3]],
     pub nest_fill: &'a [[P3; 3]],
+    /// Names the exported STL starts with: the STEP file's name, and the
+    /// nested G-code's ("bracket", "bracket-nested3x2").
+    pub step_name: &'a str,
+    pub nest_name: &'a str,
 }
 
 /// Comparison with the model: worst gouge, cells gouged, most stock left.
@@ -125,6 +129,8 @@ pub struct SimTab {
     order: Option<((usize, usize, i32), Vec<u32>)>,
     compare_cache: Option<((u64, u64), Compare)>,
     status: String,
+    /// Last thing saved (shown under the toolbar).
+    note: String,
     /// Program zero to draw (step milling only).
     origin: Option<P3>,
 }
@@ -161,6 +167,7 @@ impl Default for SimTab {
             order: None,
             compare_cache: None,
             status: String::new(),
+            note: String::new(),
             origin: None,
         }
     }
@@ -465,6 +472,13 @@ impl SimTab {
                 }
             }
             ui.separator();
+            if ui
+                .add_enabled(self.sim.as_ref().is_some_and(|s| s.map.nx > 1 && s.map.ny > 1), egui::Button::new("💾 Export STL…"))
+                .on_hover_text("Save the simulated stock as it is now (at the end: the milled part) as an STL mesh, in model coordinates")
+                .clicked()
+            {
+                self.export_stl(inp);
+            }
             if ui.button("⟲ Restart").on_hover_text("Fresh stock, back to the start").clicked() {
                 self.sim = None;
                 self.target = 0.0;
@@ -473,6 +487,32 @@ impl SimTab {
         });
         if !self.status.is_empty() {
             ui.colored_label(ui.visuals().error_fg_color, &self.status);
+        } else if !self.note.is_empty() {
+            ui.weak(&self.note);
+        }
+    }
+
+    /// Name the STL is offered under: "<source name>-milled.stl".
+    fn stl_name(&self, inp: &Inputs) -> String {
+        let base = match self.source {
+            Source::Step => inp.step_name.to_string(),
+            Source::Nest => inp.nest_name.to_string(),
+            Source::File => std::path::Path::new(&self.file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+        };
+        format!("{}-milled.stl", if base.is_empty() { "stock" } else { &base })
+    }
+
+    fn export_stl(&mut self, inp: &Inputs) {
+        let Some(sim) = &self.sim else { return };
+        let name = self.stl_name(inp);
+        let Some(path) = rfd::FileDialog::new().set_title("Export the simulated stock").add_filter("STL", &["stl", "STL"]).set_file_name(&name).save_file() else { return };
+        let data = sim.map.to_stl(&format!("stepCAM simulated stock {name}"));
+        match std::fs::write(&path, data) {
+            Ok(()) => {
+                self.status.clear();
+                self.note = format!("Saved {}", path.display());
+            }
+            Err(e) => self.status = format!("Cannot save {}: {e}", path.display()),
         }
     }
 
@@ -1080,7 +1120,7 @@ mod tests {
         let job = StepJob { ops: vec![StepOp { enabled: true, kind: OpKind::Rough(op) }], ..Default::default() };
         let s = Settings { safe_z: 25.0, ..Default::default() };
         let code = generate(&job, &s).unwrap();
-        let inp = Inputs { step_code: &code, settings: &s, model: Some(&model), step_stock: Some(stock), step_origin: [0.0; 3], nest_code: "", nest_stock: None, nest_origin: [0.0; 3], nest_copies: &[], stock_tris: None, step_fill: &[], nest_fill: &[] };
+        let inp = Inputs { step_code: &code, settings: &s, model: Some(&model), step_stock: Some(stock), step_origin: [0.0; 3], nest_code: "", nest_stock: None, nest_origin: [0.0; 3], nest_copies: &[], stock_tris: None, step_fill: &[], nest_fill: &[], step_name: "a", nest_name: "a-nested1x1" };
         let ctx = egui::Context::default();
         let mut tab = SimTab::default();
         let frame = |tab: &mut SimTab| {

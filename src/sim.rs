@@ -379,6 +379,14 @@ pub struct Cut {
     pub depth: f64,
 }
 
+/// Unit normal of a triangle (right-hand rule), zero for no area.
+fn tri_normal(t: &[[f32; 3]; 3]) -> [f32; 3] {
+    let (u, v) = ([t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]], [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]]);
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if l < 1e-12 { [0.0; 3] } else { [n[0] / l, n[1] / l, n[2] / l] }
+}
+
 impl ZMap {
     /// Stock box `min`..`max` with at most `max_cells` cells along the longer side.
     pub fn new(min: P3, max: P3, max_cells: usize) -> ZMap {
@@ -484,6 +492,69 @@ impl ZMap {
                     self.z[idx] = new;
                 }
             }
+        }
+        out
+    }
+
+    /// The stock as a closed binary STL (model coordinates): the top
+    /// surface through the cell centres (two triangles per square of four
+    /// cells), four side walls down to the stock bottom and the bottom, fanned
+    /// from its centre so every edge is shared by exactly two triangles.
+    pub fn to_stl(&self, header: &str) -> Vec<u8> {
+        let (nx, ny, c) = (self.nx.max(2), self.ny.max(2), self.cell);
+        let at = |i: usize, j: usize| -> [f32; 3] {
+            let (i0, j0) = (i.min(self.nx - 1), j.min(self.ny - 1));
+            [(self.x0 + (i as f64 + 0.5) * c) as f32, (self.y0 + (j as f64 + 0.5) * c) as f32, self.z[j0 * self.nx + i0].max(self.bottom as f32)]
+        };
+        let low = |p: [f32; 3]| [p[0], p[1], self.bottom as f32];
+        let mut tris: Vec<[[f32; 3]; 3]> = Vec::with_capacity(2 * (nx - 1) * (ny - 1) + 4 * (nx + ny));
+        // each triangle turned to face `out`
+        let mut put = |t: [[f32; 3]; 3], out: [f32; 3]| {
+            let n = tri_normal(&t);
+            if n[0] == 0.0 && n[1] == 0.0 && n[2] == 0.0 {
+                return; // zero area (a wall where the stock is cut to the bottom)
+            }
+            tris.push(if n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0 { [t[0], t[2], t[1]] } else { t });
+        };
+        for j in 0..ny - 1 {
+            for i in 0..nx - 1 {
+                let (a, b, cc, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                put([a, b, cc], [0.0, 0.0, 1.0]);
+                put([a, cc, d], [0.0, 0.0, 1.0]);
+            }
+        }
+        // the boundary anticlockwise from above, and the wall below each edge
+        let mut ring: Vec<[f32; 3]> = vec![];
+        ring.extend((0..nx - 1).map(|i| at(i, 0)));
+        ring.extend((0..ny - 1).map(|j| at(nx - 1, j)));
+        ring.extend((1..nx).rev().map(|i| at(i, ny - 1)));
+        ring.extend((1..ny).rev().map(|j| at(0, j)));
+        let mid = {
+            let (p, q) = (at(0, 0), at(nx - 1, ny - 1));
+            [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, self.bottom as f32]
+        };
+        for k in 0..ring.len() {
+            let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+            // outward: the edge direction turned clockwise
+            let out = [q[1] - p[1], p[0] - q[0], 0.0];
+            put([p, q, low(q)], out);
+            put([p, low(q), low(p)], out);
+            put([low(p), low(q), mid], [0.0, 0.0, -1.0]);
+        }
+        let mut out = Vec::with_capacity(84 + tris.len() * 50);
+        let mut head = [b' '; 80];
+        for (h, b) in head.iter_mut().zip(header.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ')) {
+            *h = b;
+        }
+        out.extend_from_slice(&head);
+        out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+        for t in &tris {
+            for v in std::iter::once(tri_normal(t)).chain(t.iter().copied()) {
+                for x in v {
+                    out.extend_from_slice(&x.to_le_bytes());
+                }
+            }
+            out.extend_from_slice(&0u16.to_le_bytes());
         }
         out
     }
@@ -749,6 +820,51 @@ mod tests {
         let z = z_at(m, 5.0, 5.4) as f64;
         assert!((z - (-0.5 + (0.4 - 0.15))).abs() < 0.03, "{z}");
         assert_eq!(z_at(m, 5.0, 5.75), 0.0);
+    }
+
+    /// Triangles of a binary STL.
+    fn stl_tris(b: &[u8]) -> Vec<[[f32; 3]; 3]> {
+        let n = u32::from_le_bytes(b[80..84].try_into().unwrap()) as usize;
+        assert_eq!(b.len(), 84 + 50 * n);
+        let f = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        (0..n).map(|k| {
+            let o = 84 + 50 * k + 12;
+            [0, 1, 2].map(|v| [f(o + 12 * v), f(o + 12 * v + 4), f(o + 12 * v + 8)])
+        }).collect()
+    }
+
+    #[test]
+    fn stl_export_is_a_closed_mesh_of_the_stock() {
+        // a 10 x 10 x 3 block with a slot down to the bottom and a pocket
+        let code = "T4 M6\nG0 X5 Y-2 Z1\nG1 Z-3 F100\nG1 Y12 F300\nG0 Z5\nG0 X2 Y2\nG1 Z-1\nG1 X3\nG0 Z5\n";
+        let mut s = sim(code, [0.0, 0.0, -3.0], [10.0, 10.0, 0.0], 40);
+        let (nx, ny, c) = (s.map.nx, s.map.ny, s.map.cell);
+        // uncut: a box through the cell centres
+        let tris = stl_tris(&s.map.to_stl("block"));
+        let vol = |t: &[[[f32; 3]; 3]]| t.iter().map(|t| {
+            let [a, b, c] = t.map(|p| p.map(|v| v as f64));
+            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+        }).sum::<f64>();
+        let want = (nx - 1) as f64 * c * (ny - 1) as f64 * c * 3.0;
+        assert!((vol(&tris) - want).abs() < 1e-3 * want, "{} vs {want}", vol(&tris));
+        run(&mut s);
+        let tris = stl_tris(&s.map.to_stl("cut"));
+        // closed and consistently turned: every edge once each way
+        let key = |p: [f32; 3]| p.map(|v| (v * 1e4).round() as i64);
+        let mut edges: std::collections::HashMap<([i64; 3], [i64; 3]), i32> = Default::default();
+        for t in &tris {
+            for k in 0..3 {
+                *edges.entry((key(t[k]), key(t[(k + 1) % 3]))).or_default() += 1;
+            }
+        }
+        for ((a, b), n) in &edges {
+            assert_eq!((*n, edges.get(&(*b, *a)).copied()), (1, Some(1)), "edge {a:?} -> {b:?}");
+        }
+        // less material than the block, outward facing (positive volume)
+        let v = vol(&tris);
+        assert!(v > 0.5 * want && v < want - 10.0, "{v} of {want}");
+        // the bottom of the slot reaches the stock bottom
+        assert!(tris.iter().flatten().any(|p| (p[0] - 5.0).abs() < c as f32 && (p[1] - 5.0).abs() < c as f32 && (p[2] + 3.0).abs() < 1e-4));
     }
 
     #[test]
