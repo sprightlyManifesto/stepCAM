@@ -379,6 +379,106 @@ pub struct Cut {
     pub depth: f64,
 }
 
+/// A binary STL of `tris` (any float precision).
+pub fn write_stl<T: Copy + Into<f64>>(header: &str, tris: &[[[T; 3]; 3]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(84 + tris.len() * 50);
+    let mut head = [b' '; 80];
+    for (h, b) in head.iter_mut().zip(header.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ')) {
+        *h = b;
+    }
+    out.extend_from_slice(&head);
+    out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    for t in tris {
+        let t: [[f32; 3]; 3] = t.map(|p| p.map(|v| v.into() as f32));
+        for v in std::iter::once(tri_normal(&t)).chain(t.iter().copied()) {
+            for x in v {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out
+}
+
+/// How much stock is left on one face of the part after a setup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceLeft {
+    pub index: usize,
+    /// Points sampled on the face, and how many of them a tool from above
+    /// can reach (not under the part or facing down).
+    pub samples: usize,
+    pub reachable: usize,
+    /// Of the reachable points: how many are cut to within the tolerance,
+    /// and the most stock left on any.
+    pub cut: usize,
+    pub max_left: f64,
+}
+
+/// For each face of `model`, the stock left on it in the height map `m`:
+/// points sampled over the face are measured where a tool from above meets
+/// them - straight down for a face seen from above, or beside it (a cell and
+/// a half out) for a wall. Points with the part above them on every side
+/// (undersides, overhangs) can't be reached from this setup.
+pub fn faces_left(m: &ZMap, model: &crate::step::Model, tol: f64) -> Vec<FaceLeft> {
+    let part = m.surface_of(top_tris(model));
+    let c = m.cell;
+    let cell_of = |x: f64, y: f64| -> Option<usize> {
+        let (i, j) = (((x - m.x0) / c).floor(), ((y - m.y0) / c).floor());
+        (i >= 0.0 && j >= 0.0 && (i as usize) < m.nx && (j as usize) < m.ny).then(|| j as usize * m.nx + i as usize)
+    };
+    let r = 1.5 * c;
+    let ring: Vec<[f64; 2]> = (0..8).map(|k| {
+        let a = k as f64 * std::f64::consts::FRAC_PI_4;
+        [r * a.cos(), r * a.sin()]
+    }).collect();
+    // stock left at p, measured from the cells a tool from above can get to
+    let left_at = |p: P3| -> Option<f64> {
+        let open = |k: usize| part[k].is_nan() || (part[k] as f64) <= p[2] + tol.max(0.25 * c);
+        // seen from above: straight down; a wall: from beside it
+        if let Some(k) = cell_of(p[0], p[1]).filter(|&k| open(k)) {
+            return Some((m.z[k] as f64 - p[2]).max(0.0));
+        }
+        let mut best: Option<f64> = None;
+        for d in ring.iter().copied() {
+            let Some(k) = cell_of(p[0] + d[0], p[1] + d[1]) else { continue };
+            if open(k) {
+                let v = (m.z[k] as f64 - p[2]).max(0.0);
+                best = Some(best.map_or(v, |b: f64| b.min(v)));
+            }
+        }
+        best
+    };
+    model
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(index, f)| {
+            let mut fl = FaceLeft { index, samples: 0, reachable: 0, cut: 0, max_left: 0.0 };
+            for t in &f.tris {
+                // a grid of points over the triangle, about 3 cells apart, kept off its edges
+                let len = |a: P3, b: P3| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                let n = ((len(t[0], t[1]).max(len(t[1], t[2])).max(len(t[2], t[0])) / (3.0 * c)).ceil() as usize).clamp(1, 12);
+                for a in 0..n {
+                    for b in 0..n - a {
+                        let (u, v) = ((a as f64 + 1.0 / 3.0) / n as f64, (b as f64 + 1.0 / 3.0) / n as f64);
+                        let w = 1.0 - u - v;
+                        let p = [0, 1, 2].map(|k| t[0][k] * w + t[1][k] * u + t[2][k] * v);
+                        fl.samples += 1;
+                        if let Some(l) = left_at(p) {
+                            fl.reachable += 1;
+                            if l <= tol {
+                                fl.cut += 1;
+                            }
+                            fl.max_left = fl.max_left.max(l);
+                        }
+                    }
+                }
+            }
+            fl
+        })
+        .collect()
+}
+
 /// Unit normal of a triangle (right-hand rule), zero for no area.
 fn tri_normal(t: &[[f32; 3]; 3]) -> [f32; 3] {
     let (u, v) = ([t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]], [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]]);
@@ -541,20 +641,74 @@ impl ZMap {
             put([p, low(q), low(p)], out);
             put([low(p), low(q), mid], [0.0, 0.0, -1.0]);
         }
-        let mut out = Vec::with_capacity(84 + tris.len() * 50);
-        let mut head = [b' '; 80];
-        for (h, b) in head.iter_mut().zip(header.bytes().filter(|b| b.is_ascii_graphic() || *b == b' ')) {
-            *h = b;
-        }
-        out.extend_from_slice(&head);
-        out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
-        for t in &tris {
-            for v in std::iter::once(tri_normal(t)).chain(t.iter().copied()) {
-                for x in v {
-                    out.extend_from_slice(&x.to_le_bytes());
+        write_stl(header, &tris)
+    }
+
+    /// The stock as columns: each cell with material is a block from the
+    /// stock bottom up to its height, and cut-through cells are empty, so
+    /// the solid stays right when it is turned over (e.g. the next setup's
+    /// stock). Tops of equal height and bottoms are merged along each row;
+    /// walls stand wherever a cell is higher than the one beside it.
+    pub fn column_tris(&self) -> Vec<[P3; 3]> {
+        let (nx, ny, c, b) = (self.nx, self.ny, self.cell, self.bottom);
+        let eps = 1e-4;
+        let h = |i: isize, j: isize| -> f64 {
+            if i < 0 || j < 0 || i >= nx as isize || j >= ny as isize {
+                return b;
+            }
+            (self.z[j as usize * nx + i as usize] as f64).max(b)
+        };
+        let full = |i: usize, j: usize| h(i as isize, j as isize) > b + eps;
+        let x = |i: usize| self.x0 + i as f64 * c;
+        let y = |j: usize| self.y0 + j as f64 * c;
+        let mut out: Vec<[P3; 3]> = vec![];
+        // a quad a b c d (anticlockwise seen from the side it faces)
+        let mut quad = |a: P3, bb: P3, cc: P3, d: P3| {
+            out.push([a, bb, cc]);
+            out.push([a, cc, d]);
+        };
+        for j in 0..ny {
+            let mut i = 0;
+            while i < nx {
+                if !full(i, j) {
+                    i += 1;
+                    continue;
+                }
+                // a run of material along the row: one bottom for all of it
+                let s0 = i;
+                while i < nx && full(i, j) {
+                    i += 1;
+                }
+                quad([x(s0), y(j), b], [x(s0), y(j + 1), b], [x(i), y(j + 1), b], [x(i), y(j), b]);
+                // tops: runs of the same height
+                let mut k = s0;
+                while k < i {
+                    let z = h(k as isize, j as isize);
+                    let k0 = k;
+                    while k < i && (h(k as isize, j as isize) - z).abs() < 1e-6 {
+                        k += 1;
+                    }
+                    quad([x(k0), y(j), z], [x(k), y(j), z], [x(k), y(j + 1), z], [x(k0), y(j + 1), z]);
                 }
             }
-            out.extend_from_slice(&0u16.to_le_bytes());
+        }
+        // walls: each cell's side down to the cell beside it (or the bottom)
+        for j in 0..ny {
+            for i in 0..nx {
+                if !full(i, j) {
+                    continue;
+                }
+                let (ii, jj) = (i as isize, j as isize);
+                let z = h(ii, jj);
+                let (x0, x1, y0, y1) = (x(i), x(i + 1), y(j), y(j + 1));
+                // -Y, +X, +Y, -X sides, each anticlockwise seen from outside
+                for (n, a, bb) in [((ii, jj - 1), [x0, y0], [x1, y0]), ((ii + 1, jj), [x1, y0], [x1, y1]), ((ii, jj + 1), [x1, y1], [x0, y1]), ((ii - 1, jj), [x0, y1], [x0, y0])] {
+                    let lo = h(n.0, n.1);
+                    if lo < z - 1e-6 {
+                        quad([a[0], a[1], lo], [bb[0], bb[1], lo], [bb[0], bb[1], z], [a[0], a[1], z]);
+                    }
+                }
+            }
         }
         out
     }
@@ -865,6 +1019,30 @@ mod tests {
         assert!(v > 0.5 * want && v < want - 10.0, "{v} of {want}");
         // the bottom of the slot reaches the stock bottom
         assert!(tris.iter().flatten().any(|p| (p[0] - 5.0).abs() < c as f32 && (p[1] - 5.0).abs() < c as f32 && (p[2] + 3.0).abs() < 1e-4));
+    }
+
+    #[test]
+    fn column_stock_turns_over_with_cut_throughs_empty() {
+        // 10 x 10 x 3 block: a slot cut through at X5, a pocket 1 deep at X2
+        let code = "T4 M6\nG0 X5 Y-2 Z1\nG1 Z-3 F100\nG1 Y12 F300\nG0 Z5\nG0 X2 Y2\nG1 Z-1\nG1 X3\nG0 Z5\n";
+        let mut s = sim(code, [0.0, 0.0, -3.0], [10.0, 10.0, 0.0], 40);
+        run(&mut s);
+        let tris = s.map.column_tris();
+        // the same volume as the height map (a closed solid, outward facing)
+        let vol: f64 = tris.iter().map(|t| {
+            let [a, b, c] = *t;
+            (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
+        }).sum();
+        assert!((vol - s.map.volume()).abs() < 1e-3 * s.map.volume(), "{vol} vs {}", s.map.volume());
+        // STL there and back
+        let back = crate::stock::parse_stl(&write_stl("t", &tris)).unwrap();
+        assert_eq!(back.len(), tris.len());
+        // turned over about X: the slot is still empty, the pocket is under the stock now
+        let flipped: Vec<[P3; 3]> = tris.iter().map(|t| t.map(|p| [p[0], -p[1], -p[2]])).collect();
+        let sh = crate::stock::StockShape::from_tris(flipped, vec![]).unwrap();
+        assert_eq!(sh.top_at([5.0, -5.0]), None, "the through slot has no stock");
+        assert!((sh.top_at([2.5, -2.5]).unwrap() - 3.0).abs() < 1e-6, "the old bottom is the top now");
+        assert!((sh.top_at([8.0, -5.0]).unwrap() - 3.0).abs() < 1e-6);
     }
 
     #[test]

@@ -10,7 +10,7 @@ Generates G-code for a 3-axis mill from STEP models: facing, pocketing, profilin
 - **Linux:** it runs on distributions with a glibc at least as new as the one it was built on. Build on the oldest one you need to support.
 - **Linux desktop:** `./install-desktop.sh` adds stepCAM to the app grid with its icon, so it can be pinned to the dock and offered for STEP files; without it GNOME shows a cog. Give it the program's path if it isn't `target/release/stepcam`, or use `--uninstall` to remove it. The icon is [assets/stepcam.svg](assets/stepcam.svg).
 
-**CadQuery scripting:** [python/stepcam.py](python/stepcam.py) builds step milling jobs from a CadQuery script. It covers every Step Milling operation, and tabs and faces are picked with CadQuery selectors (see *Scripting from CadQuery* in the guide, and [python/example.py](python/example.py)).
+**CadQuery scripting:** [python/stepcam.py](python/stepcam.py) builds step milling jobs from a CadQuery script, including parts made in several setups (`Program`, see [python/example_setups.py](python/example_setups.py)); the [stepcam-multisetup skill](.claude/skills/stepcam-multisetup/SKILL.md) lets an AI assistant plan and check them. It covers every Step Milling operation, and tabs and faces are picked with CadQuery selectors (see *Scripting from CadQuery* in the guide, and [python/example.py](python/example.py)).
 
 The user guide is [docs/user-guide.md](docs/user-guide.md). It is also built into the app: click **❓ Help** (top right) or press **F1** to open it at the section for the current tab, with a contents list and search.
 

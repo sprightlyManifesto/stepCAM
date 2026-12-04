@@ -1226,7 +1226,9 @@ impl StepJob {
             return self.stock.issues(min, max);
         }
         let Some(s) = &self.stock_shape else { return vec![format!("stock model {} is not loaded", self.stock_model.path)] };
-        let out = (0..3).any(|k| s.min[k] > min[k] + 1e-3 || s.max[k] < max[k] - 1e-3);
+        // (to within its grid: a stock carried over from a setup is a height map)
+        let tol = s.cell.max(1e-3);
+        let out = (0..3).any(|k| s.min[k] > min[k] + tol || s.max[k] < max[k] - tol);
         if out {
             vec!["the part pokes out of the stock model - check its position (Shift)".into()]
         } else {

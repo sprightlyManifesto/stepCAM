@@ -134,7 +134,7 @@ New operations that cut from the top start at the stock top, and follow it when 
 
 #### A STEP model as the stock
 
-Pick **STEP model** instead of **Box** to use another STEP file as the stock, for example a casting, a forging, or the part as it came off an earlier setup. Choose the file in the dialog that opens. Its edges are drawn in orange instead of the wire box.
+Pick **STEP model** instead of **Box** to use another file as the stock, for example a casting, a forging, or the part as it came off an earlier setup. Choose the file in the dialog that opens. It can be a STEP file, or an STL such as the stock an earlier setup left (written by the scripting API's `Program`, see *Several setups* under Scripting). Its edges are drawn in orange instead of the wire box.
 
 - **Coordinates:** the stock model is read in the same coordinates as the part's STEP file, and the part's placement is applied to it as well, so it lays flat, turns and moves with the part. Export both from the same CAD assembly and they line up.
 - **Shift X / Y / Z** moves the stock model from there. **Centre on part** shifts it so it is centred on the part in X and Y, with its base level with the part's.
@@ -617,6 +617,8 @@ It returns a result with:
 - `warnings`, and `gcode` (the program text).
 
 With `simulate=True` (or `{"detail": 300, "tolerance": 0.02}`) the program also runs through the simulator, and `result.simulation` gives:
+- `faces`, also `result.faces`: every face of the part, with whether a tool from above can reach it in this setup (`reachable_pct`), how much of it is cut to within the tolerance (`cut_pct`), the most stock left on it (`max_left`), and `done`. `result.faces_left` lists the faces not done;
+- `stock_out`: with `"stock_out": "file.stl"` in the simulate options, the stock as it is at the end is written there, as a solid in the part file's coordinates, for a next setup to start from;
 - `removed_mm3` and `at_size_pct`;
 - `max_stock_left` and `max_stock_left_at` (where, as [x, y, z of the cut surface]), `max_gouge`, `max_gouge_at` and `gouged_cells`;
 - `events`: rapids through material and cuts deeper than the flutes, each with its line number.
@@ -624,6 +626,38 @@ With `simulate=True` (or `{"detail": 300, "tolerance": 0.02}`) the program also 
 Threads and engraving count as gouges here, because the model has neither.
 
 If stepCAM can't build the job, for example because a selection isn't on a suitable face or a parameter is unknown, `generate()` raises `StepCamError` with the reasons. Pass `check=False` to get a result with `ok=False` and `errors` instead.
+
+### Several setups
+
+A part that has to be turned over, or onto its side, is a `Program` of setups. Each setup's stock is what the setup before it left, so it only cuts what is still there:
+
+```python
+from stepcam import Program
+
+prog = Program("bracket.step", stock=(6, 6, 1))      # a STEP file, or a CadQuery object
+top = prog.setup("top")                               # as modelled: +Z up
+top.rough(tool=4, stock_to_leave=0.2, bottom_z=-7.0, overcut=0)   # leave a skin to hold it
+top.finish(tool=4, bottom_z=-7.0)
+bottom = prog.setup("bottom", up="-Z")                # turned over about X
+bottom.rough(tool=4, stock_to_leave=0.2)
+bottom.finish(tool=4)
+res = prog.generate("out")
+print(res.summary())
+```
+
+- **`prog.setup(name, up="+Z", turn=0)`:** `up` is the side of the part facing up (`+Z`, `-Z`, `+X`, `-X`, `+Y` or `-Y`), then it is turned `turn` degrees about Z. In each setup the part's top is at Z0 and its bounding box's corner at X0 Y0, and selectors work in that setup's coordinates: `">Z"` is the face on top in that setup. A setup is a `Job`, with all its operations. Other `Job` settings, such as `origin_xy` or `settings`, can be given to the `Program` for every setup, or to one setup.
+- **`prog.generate(dir, detail=300)`** writes, for setup *k*: `<name>-<k>-<setup>.nc`, its `.stepcam.json` job, its STEP, and `<name>-<k>-<setup>-after.stl`, the stock it leaves. The next setup starts from that STL, turned to suit (`-stock.stl`). Every setup is simulated.
+- **The result:** `res.setups` holds each setup's result. `res.faces` lists every face of the part, in its own coordinates, with the setups that finished it (`done_in`) and a `status`:
+  - **done:** cut to within the tolerance in some setup;
+  - **partial:** reached and mostly cut. On a pocket wall this is usually the cutter's radius left in the square inside corners;
+  - **not cut:** a tool can reach it, but no operation cut it;
+  - **not reached:** no setup can get a tool to it from above.
+
+  `res.faces_left` lists the faces not done, and `res.summary()` prints all of this with each setup's warnings and simulation problems.
+- **Limits:** the stock carried from one setup to the next is a height map, so hollows that end up underneath when the part is turned over count as solid. The next setup may cut some air there, but never misses material.
+- **Holding the part:** stepCAM doesn't check this. Leave a skin (as above), use mill tabs, or a Register op, so the part is still held when a setup ends.
+
+`python/example_setups.py` is a complete example. For an AI assistant, the project's `stepcam-multisetup` skill (in `.claude/skills/`) describes how to plan the setups and check them.
 
 ### Without Python
 

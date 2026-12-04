@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import cadquery as cq
     import stepcam
-    from stepcam import Job, StepCamError
+    from stepcam import Program, Job, StepCamError
 
     stepcam.find_binary()
     SKIP = None
@@ -191,6 +191,40 @@ class StepCamTests(unittest.TestCase):
         res = job.generate(str(self.out / "r4.nc"))
         self.assertIn("Register rectangle 50 x 40", res.ops[0]["label"])
         self.assertTrue(any("Stock grown" in w for w in res.warnings), res.warnings)
+
+    def test_two_setups_carry_the_stock_and_report_faces_left(self):
+        # a plate with a pocket on top and one on the bottom
+        part = (
+            cq.Workplane().rect(40, 30).extrude(8)
+            .faces(">Z").workplane().rect(16, 10).cutBlind(-3)
+            .faces("<Z").workplane().center(5, 0).rect(10, 8).cutBlind(-2)
+        )
+        prog = Program(part, stock=(4, 4, 1), name="plate")
+        prog.setup("top").rough(tool=4)
+        # one setup only: the bottom pocket is still to do
+        res = prog.generate(str(self.out / "one"))
+        self.assertTrue(res.ok)
+        # the bottom pocket's floor (Z2, facing down into the pocket) and the
+        # plate's underside can't be reached from the top
+        unreached = {round(f["centre"][2], 2) for f in res.faces_left if f["status"] == "not reached" and f.get("normal", [0, 0, 0])[2] < -0.99}
+        self.assertEqual(unreached, {0.0, 2.0}, res.summary())
+        # turned over for the rest: it starts from what the top setup left
+        prog.setup("bottom", up="-Z").rough(tool=4)
+        res = prog.generate(str(self.out / "two"))
+        self.assertTrue(res.ok, res.summary())
+        self.assertEqual(len(res.setups), 2)
+        for r in res.setups:
+            self.assertTrue(Path(r.gcode_path).exists())
+            self.assertEqual(r.simulation["gouged_cells"], 0, res.summary())
+        self.assertTrue((self.out / "two" / "plate-2-bottom-stock.stl").exists())
+        self.assertFalse(any("pokes out" in w for w in res.setups[1].warnings), res.summary())
+        # every face is reached; only the pockets' walls keep a corner radius
+        statuses = {f["status"] for f in res.faces}
+        self.assertTrue(statuses <= {"done", "partial"}, res.summary())
+        for f in res.faces_left:
+            self.assertTrue(f["kind"] == "plane" and abs(f["normal"][2]) < 0.01, res.summary())
+        # (the bottom pocket's floor and the underside are finished in setup 2)
+        self.assertEqual(sum(1 for f in res.faces if f["done_in"] == [2] and f.get("normal", [0, 0, 0])[2] < -0.99), 2, res.summary())
 
     def test_adaptive_defaults_to_a_20_percent_stepover(self):
         part = plate()

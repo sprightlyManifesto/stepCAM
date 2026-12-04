@@ -290,7 +290,7 @@ impl StepCamApp {
             return;
         }
         if self.stock_raw.as_ref().map(|(p, _)| p) != Some(&sm.path) {
-            match step::load(&sm.path) {
+            match stock::load_model(&sm.path) {
                 Ok(m) => self.stock_raw = Some((sm.path.clone(), m)),
                 Err(e) => {
                     self.set_status(format!("Could not import the stock model: {e}"), true);
@@ -316,7 +316,7 @@ impl StepCamApp {
 
     /// Pick a STEP file as the stock.
     fn import_stock_model(&mut self) {
-        let Some(path) = rfd::FileDialog::new().set_title("Stock model (STEP)").add_filter("STEP", &["step", "stp", "STEP", "STP"]).add_filter("All files", &["*"]).pick_file() else {
+        let Some(path) = rfd::FileDialog::new().set_title("Stock model (STEP, or STL such as an earlier setup's result)").add_filter("STEP / STL", &["step", "stp", "STEP", "STP", "stl", "STL"]).add_filter("All files", &["*"]).pick_file() else {
             return;
         };
         let path = path.to_string_lossy().to_string();

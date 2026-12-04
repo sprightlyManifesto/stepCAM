@@ -49,7 +49,7 @@ from typing import Any, Iterable, Optional, Sequence, Union
 
 import cadquery as cq
 
-__all__ = ["Job", "Result", "StepCamError", "find_binary"]
+__all__ = ["Job", "Result", "StepCamError", "find_binary", "Program", "Setup", "ProgramResult"]
 
 # Friendly parameter names -> field names used by stepCAM (per operation).
 _COMMON = {
@@ -107,6 +107,21 @@ class Result:
     #: flutes) and warnings.
     simulation: Optional[dict] = None
     report: dict = field(default_factory=dict)
+
+    @property
+    def faces(self) -> list:
+        """Each face of the part after this setup (with simulate=): index,
+        kind ("plane" / "cylinder" / "other"), centre, area, normal (planes),
+        axis / radius / hole (cylinders), reachable_pct (how much of it a tool
+        from above can reach in this setup), cut_pct, max_left (mm) and done
+        (reached and cut to within the face tolerance). Coordinates are this
+        setup's (the part as given to the Job)."""
+        return (self.simulation or {}).get("faces", [])
+
+    @property
+    def faces_left(self) -> list:
+        """The faces not done in this setup (see `faces`)."""
+        return [f for f in self.faces if not f.get("done")]
 
     @property
     def gcode(self) -> str:
@@ -536,3 +551,256 @@ class Job:
         if not path:
             raise RuntimeError("generate() the job first (or pass job=)")
         return subprocess.Popen([find_binary(self.binary), str(path)])
+
+
+# ---------------------------------------------------------------- setups
+#: Which way of the part faces up (+Z) in a setup: the turn that does it
+#: (axis, degrees, right-handed).
+_UP = {
+    "+Z": ((0.0, 0.0, 1.0), 0.0),
+    "-Z": ((1.0, 0.0, 0.0), 180.0),
+    "+Y": ((1.0, 0.0, 0.0), 90.0),
+    "-Y": ((1.0, 0.0, 0.0), -90.0),
+    "+X": ((0.0, 1.0, 0.0), -90.0),
+    "-X": ((0.0, 1.0, 0.0), 90.0),
+}
+
+
+def _rot(axis: Sequence[float], deg: float) -> list:
+    """3x3 rotation about a unit axis (right-handed, degrees)."""
+    import math
+
+    x, y, z = axis
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    t = 1 - c
+    return [
+        [t * x * x + c, t * x * y - s_ * z, t * x * z + s_ * y],
+        [t * x * y + s_ * z, t * y * y + c, t * y * z - s_ * x],
+        [t * x * z - s_ * y, t * y * z + s_ * x, t * z * z + c],
+    ]
+
+
+def _mul(a: list, b: list) -> list:
+    return [[sum(a[r][k] * b[k][c] for k in range(3)) for c in range(3)] for r in range(3)]
+
+
+def _apply(m: list, p: Sequence[float]) -> list:
+    return [sum(m[r][k] * p[k] for k in range(3)) for r in range(3)]
+
+
+def _transpose(m: list) -> list:
+    return [[m[c][r] for c in range(3)] for r in range(3)]
+
+
+def _stl_read(path: str) -> list:
+    """Triangles of a binary STL (as stepCAM writes them)."""
+    import struct
+
+    data = Path(path).read_bytes()
+    n = struct.unpack_from("<I", data, 80)[0]
+    return [[struct.unpack_from("<3f", data, 84 + 50 * k + 12 + 12 * v) for v in range(3)] for k in range(n)]
+
+
+def _stl_write(path: str, tris: list, header: str = "stepCAM") -> None:
+    import struct
+
+    out = bytearray(header.encode()[:80].ljust(80, b" "))
+    out += struct.pack("<I", len(tris))
+    for t in tris:
+        out += struct.pack("<3f", 0.0, 0.0, 0.0)
+        for p in t:
+            out += struct.pack("<3f", *p)
+        out += b"\0\0"
+    Path(path).write_bytes(bytes(out))
+
+
+class Setup(Job):
+    """One setup of a `Program`: a `Job` for the part turned the way it sits
+    on the machine in this setup. Selectors work in this setup's
+    coordinates: ">Z" is the face on top in this setup. Add operations as for
+    any Job. A point p of the part (as given to the Program) is at
+    `rot` p + `offset` here."""
+
+    name: str
+    up: str
+    turn: float
+    rot: list
+    offset: list
+    result: Optional[Result]
+
+    def to_part(self, p: Sequence[float]) -> list:
+        """A point of this setup back in the part's own coordinates."""
+        return _apply(_transpose(self.rot), [p[k] - self.offset[k] for k in range(3)])
+
+    def dir_to_part(self, d: Sequence[float]) -> list:
+        return _apply(_transpose(self.rot), d)
+
+
+@dataclass
+class ProgramResult:
+    """What `Program.generate()` produced."""
+
+    ok: bool
+    #: The setups' results, in order (each a Result: gcode_path, job_path,
+    #: warnings, simulation, faces, ...).
+    setups: list
+    #: Every face of the part, in the part's own coordinates, with
+    #: done_in (the setups, 1-based, that finished it), best_reachable_pct,
+    #: best_cut_pct, best_max_left and status: "done", "partial" (reached
+    #: and mostly cut - e.g. a pocket wall with the cutter's radius left in
+    #: its inside corners), "not cut" (reached, but no operation cut it) or
+    #: "not reached" (no setup can get a tool to it from above).
+    faces: list
+    #: The faces no setup finished: what another setup (or a different
+    #: operation) still has to cut.
+    faces_left: list
+
+    def summary(self) -> str:
+        """A short text report: each setup's program, run time, simulation
+        problems, and the faces still to do."""
+        lines = []
+        for k, r in enumerate(self.setups, 1):
+            sim = r.simulation or {}
+            ev = sim.get("events", [])
+            lines.append(
+                f"setup {k}: {Path(r.gcode_path).name if r.gcode_path else '-'} {r.lines} lines {r.run_time_text}; "
+                f"gouge {sim.get('max_gouge', 0):.3f} mm ({sim.get('gouged_cells', 0)} cells); {len(ev)} events; {len(r.warnings)} warnings"
+            )
+            for w in r.warnings:
+                lines.append(f"  warning: {w}")
+            for e in ev:
+                lines.append(f"  event: {e}")
+        lines.append(f"faces left: {len(self.faces_left)} of {len(self.faces)}")
+        for f in self.faces_left:
+            c = ", ".join(f"{v:.2f}" for v in f["centre"])
+            extra = f" normal {[round(v, 3) for v in f['normal']]}" if "normal" in f else (f" r{f.get('radius', 0):.3f} axis {[round(v, 3) for v in f.get('axis', [])]}" if f["kind"] == "cylinder" else "")
+            lines.append(
+                f"  face {f['index']} {f['status']}: {f['kind']} at ({c}){extra}, area {f['area']:.1f}; "
+                f"best setup reached {f['best_reachable_pct']}%, cut {f['best_cut_pct']}%, left up to {f['best_max_left']} mm"
+            )
+        return "\n".join(lines)
+
+
+class Program:
+    """A part made in several setups (turned over, or on its side, between
+    them). Each setup's stock is what the setup before it left, so later
+    setups cut only what is still there; and `generate()` reports which
+    faces of the part every setup finished, and which are still left::
+
+        prog = Program("bracket.step", stock=(4, 4, 2))
+        top = prog.setup("top")                  # the part as it is: +Z up
+        top.rough(tool=4).finish(tool=4)
+        bottom = prog.setup("bottom", up="-Z")   # turned over about X
+        bottom.rough(tool=4).face("<Z")          # selectors in this setup's coordinates
+        res = prog.generate("out")
+        print(res.summary())
+
+    part:   a STEP file (path), or a CadQuery Workplane / Shape.
+    stock:  the first setup's stock, as for `Job` (box sizes, or a stock model).
+    name:   file names start with this (default: the STEP file's name, or "part").
+    Other keywords (settings, settings_file, origin_xy, origin_z, rapid_above,
+    stock_offset, stock_z_anchor, binary) are given to every setup unless
+    the setup sets its own.
+    """
+
+    def __init__(self, part: Union[str, Path, cq.Workplane, cq.Shape], *, stock: Any = (0.0, 0.0, 0.0), name: Optional[str] = None, **job_kwargs):
+        if isinstance(part, (str, Path)):
+            self.step_path = str(Path(part).resolve())
+            self.part = cq.importers.importStep(self.step_path)
+            self.name = name or Path(part).stem
+        else:
+            self.step_path = None
+            self.part = part if isinstance(part, cq.Workplane) else cq.Workplane().add(part)
+            self.name = name or "part"
+        self.stock = stock
+        self.job_kwargs = job_kwargs
+        self.setups: list = []
+
+    def setup(self, name: str, *, up: str = "+Z", turn: float = 0.0, **job_kwargs) -> Setup:
+        """Add a setup: `up` is the side of the part facing up ("+Z", "-Z",
+        "+X", "-X", "+Y", "-Y"), then the part is turned `turn` degrees about
+        Z (anticlockwise seen from above). The part sits with its top at Z0
+        and its bounding box's corner at X0 Y0. Returns the setup's Job."""
+        if up not in _UP:
+            raise ValueError(f"up must be one of {', '.join(_UP)}, not {up!r}")
+        axis, deg = _UP[up]
+        rot = _mul(_rot((0.0, 0.0, 1.0), turn), _rot(axis, deg))
+        wp = self.part
+        if deg:
+            wp = wp.rotate((0, 0, 0), axis, deg)
+        if turn:
+            wp = wp.rotate((0, 0, 0), (0, 0, 1), turn)
+        bb = wp.val().BoundingBox()
+        offset = [-bb.xmin, -bb.ymin, -bb.zmax]
+        wp = wp.translate(tuple(offset))
+        kw = {**self.job_kwargs, **job_kwargs}
+        if not self.setups:
+            kw.setdefault("stock", self.stock)
+        s = Setup(wp, **kw)
+        s.name, s.up, s.turn, s.rot, s.offset, s.result = name, up, turn, rot, offset, None
+        self.setups.append(s)
+        return s
+
+    def generate(self, out_dir: Union[str, Path] = ".", *, detail: int = 300, tolerance: float = 0.02, check: bool = True) -> ProgramResult:
+        """Generate every setup in order into `out_dir`: <name>-<k>-<setup>.nc,
+        its .stepcam.json job (open it in stepCAM to look), and the stock it
+        leaves (<name>-<k>-<setup>-after.stl), which the next setup starts
+        from (turned to suit it). Each setup is simulated (`detail` cells
+        along the stock; `tolerance` for at size)."""
+        if not self.setups:
+            raise ValueError("add a setup first: Program.setup(...)")
+        out = Path(out_dir).resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        results = []
+        for k, s in enumerate(self.setups):
+            stem = f"{self.name}-{k + 1}-{s.name}".replace(" ", "_")
+            if k > 0:
+                # the stock the setup before left, turned the way this one sits
+                prev, prev_res = self.setups[k - 1], results[k - 1]
+                src = (prev_res.simulation or {}).get("stock_out")
+                if not src:
+                    raise StepCamError([f"setup {k} left no stock to carry over"])
+                tris = [[_apply(s.rot, prev.to_part(p)) for p in t] for t in _stl_read(src)]
+                tris = [[[p[i] + s.offset[i] for i in range(3)] for p in t] for t in tris]
+                stock_path = out / f"{stem}-stock.stl"
+                _stl_write(str(stock_path), tris, f"stepCAM stock for {stem}")
+                s.stock_model = str(stock_path)
+                s.stock = {"x": 0.0, "y": 0.0, "z": 0.0, "offset": True, "z_anchor": "bottom"}
+            sim = {"detail": detail, "tolerance": tolerance, "stock_out": str(out / f"{stem}-after.stl")}
+            res = s.generate(str(out / f"{stem}.nc"), simulate=sim, check=check)
+            s.result = res
+            results.append(res)
+            if not res.ok:
+                return ProgramResult(False, results, [], [])
+        faces = self._merge_faces(results)
+        return ProgramResult(all(r.ok for r in results), results, faces, [f for f in faces if not f["done_in"]])
+
+    def _merge_faces(self, results: list) -> list:
+        """Every face, in the part's own coordinates, with the setups that
+        finished it. Faces are matched between setups by their place on the
+        part (each setup's STEP is the same part, turned)."""
+        merged: list = []
+        for k, (s, r) in enumerate(zip(self.setups, results), 1):
+            for f in r.faces:
+                c = s.to_part(f["centre"])
+                same = next((m for m in merged if m["kind"] == f["kind"] and abs(m["area"] - f["area"]) <= 0.02 * max(m["area"], 1e-6) + 1e-6 and sum((m["centre"][i] - c[i]) ** 2 for i in range(3)) < 0.05 ** 2), None)
+                if same is None:
+                    same = {k_: v for k_, v in f.items() if k_ not in ("done", "reachable_pct", "cut_pct", "max_left")}
+                    same["centre"] = c
+                    if "normal" in f:
+                        same["normal"] = s.dir_to_part(f["normal"])
+                    if "axis" in f:
+                        same["axis"] = s.dir_to_part(f["axis"])
+                    same.update(done_in=[], best_reachable_pct=0.0, best_cut_pct=0.0, best_max_left=None)
+                    merged.append(same)
+                if f.get("done"):
+                    same["done_in"].append(k)
+                same["best_reachable_pct"] = max(same["best_reachable_pct"], f.get("reachable_pct", 0.0))
+                if f.get("reachable_pct", 0.0) > 0:
+                    ml = f.get("max_left", 0.0)
+                    same["best_max_left"] = ml if same["best_max_left"] is None else min(same["best_max_left"], ml)
+                    same["best_cut_pct"] = max(same["best_cut_pct"], f.get("cut_pct", 0.0))
+        for m in merged:
+            m["status"] = "done" if m["done_in"] else ("partial" if m["best_cut_pct"] >= 50.0 else ("not cut" if m["best_reachable_pct"] > 0 else "not reached"))
+        return merged
+

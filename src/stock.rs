@@ -31,6 +31,61 @@ impl StockModel {
     }
 }
 
+/// A stock model from a file: STEP, or STL (e.g. the stock a setup left,
+/// written by `stepcam batch` for the next setup), as one surface of triangles.
+pub fn load_model(path: &str) -> Result<Model, String> {
+    if !path.to_lowercase().ends_with(".stl") {
+        return crate::step::load(path);
+    }
+    let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let tris = parse_stl(&data).map_err(|e| format!("{path}: {e}"))?;
+    if tris.is_empty() {
+        return Err(format!("{path}: no triangles"));
+    }
+    let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in tris.iter().flatten() {
+        for k in 0..3 {
+            min[k] = min[k].min(p[k]);
+            max[k] = max[k].max(p[k]);
+        }
+    }
+    let face = crate::step::Face { planar: false, normal: [0.0; 3], origin: tris[0][0], loops: vec![], tris, cyl: None };
+    Ok(Model { edges: vec![], faces: vec![face], min, max, unit_scale: 1.0 })
+}
+
+/// Triangles of a binary or ASCII STL.
+pub fn parse_stl(data: &[u8]) -> Result<Vec<[P3; 3]>, String> {
+    if data.len() >= 84 {
+        let n = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
+        if data.len() == 84 + 50 * n {
+            let f = |o: usize| f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]) as f64;
+            return Ok((0..n)
+                .map(|k| {
+                    let o = 84 + 50 * k + 12;
+                    [0, 1, 2].map(|v| [f(o + 12 * v), f(o + 12 * v + 4), f(o + 12 * v + 8)])
+                })
+                .collect());
+        }
+    }
+    // ASCII: "vertex x y z", three per facet
+    let text = String::from_utf8_lossy(data);
+    let mut pts: Vec<P3> = vec![];
+    for line in text.lines() {
+        let mut w = line.split_whitespace();
+        if w.next() == Some("vertex") {
+            let v: Vec<f64> = w.filter_map(|s| s.parse().ok()).collect();
+            if v.len() != 3 {
+                return Err(format!("bad vertex line: {line}"));
+            }
+            pts.push([v[0], v[1], v[2]]);
+        }
+    }
+    if pts.is_empty() || pts.len() % 3 != 0 {
+        return Err("not an STL file".into());
+    }
+    Ok(pts.chunks(3).map(|c| [c[0], c[1], c[2]]).collect())
+}
+
 /// Most grid cells along the stock's longer side.
 const MAX_CELLS: f64 = 400.0;
 

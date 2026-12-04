@@ -12,7 +12,7 @@
 //! { "step": "part.step",
 //!   "stock": {"x": 4, "y": 4, "z": 2, "offset": true},      // optional
 //!   "stock_model": {"path": "casting.step", "shift": [0, 0, 0]}, // optional: a STEP
-//!             // model as the stock (same coordinates as "step"; replaces the box)
+//!             // (or STL) model as the stock (same coordinates as "step"; replaces the box)
 //!   "placement": {"rot": [[..],[..],[..]], "offset": [..]},  // optional
 //!   "rapid_above": 10,                                       // optional
 //!   "origin": {"xy": "bottom_left", "z": "stock_top"},       // optional program zero
@@ -28,7 +28,11 @@
 //!             "enabled": true,
 //!             "params": {"tool": 4, "stepover_pct": 40, ...}} ],
 //!   "job_out": "part.stepcam.json", "gcode_out": "part.nc",  // optional
-//!   "simulate": {"detail": 300} }                            // optional
+//!   "simulate": {"detail": 300, "tolerance": 0.02,           // optional
+//!                "stock_out": "after.stl"} }                 // the stock left, for a next setup
+//! The report's "simulation" also lists "faces": per face of the part, how
+//! much a tool from above reaches and cuts (reachable_pct, cut_pct,
+//! max_left, done).
 //! ```
 
 use crate::model::{Job, Settings, ThreadSize};
@@ -97,6 +101,11 @@ struct SimSpec {
     detail: usize,
     #[serde(default = "default_tol")]
     tolerance: f64,
+    /// Write the stock as it is at the end (a solid of columns, in the
+    /// part file's coordinates: the placement undone) to this STL, for the
+    /// next setup to start from.
+    #[serde(default)]
+    stock_out: Option<String>,
 }
 
 fn default_detail() -> usize {
@@ -176,7 +185,7 @@ fn run(spec: &Spec) -> (Value, i32) {
         job.rapid_above = r;
     }
     if let Some(sm) = spec.stock_model.as_ref().filter(|m| m.is_set()) {
-        let shape = step::load(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm));
+        let shape = crate::stock::load_model(&sm.path).and_then(|m| crate::stock::StockShape::new(&m, &placement, sm));
         match shape {
             Ok(sh) => job.stock_shape = Some(std::sync::Arc::new(sh)),
             Err(e) => return fail(vec![format!("stock model {}: {e}", sm.path)]),
@@ -311,13 +320,17 @@ fn run(spec: &Spec) -> (Value, i32) {
     }
     if let Some(s) = &spec.simulate {
         let tris = job.stock_shape.as_ref().map(|s| &s.tris[..]);
-        report["simulation"] = simulate(&code, &gen_settings, stock, tris, &model, job.origin.at, s);
+        report["simulation"] = simulate(&code, &gen_settings, stock, tris, &model, job.origin.at, s, &job.placement);
+        if let Some(e) = report["simulation"]["stock_out_error"].as_str() {
+            return fail(vec![e.to_string()]);
+        }
     }
     (report, 0)
 }
 
 /// Run the program through the simulator to the end.
-fn simulate(code: &str, s: &Settings, stock: ([f64; 3], [f64; 3]), stock_tris: Option<&[[[f64; 3]; 3]]>, model: &step::Model, origin: [f64; 3], spec: &SimSpec) -> Value {
+#[allow(clippy::too_many_arguments)]
+fn simulate(code: &str, s: &Settings, stock: ([f64; 3], [f64; 3]), stock_tris: Option<&[[[f64; 3]; 3]]>, model: &step::Model, origin: [f64; 3], spec: &SimSpec, placement: &step::Placement) -> Value {
     // the program is relative to the origin: simulate it where it cuts
     let mut prog = sim::Program::parse(code, s);
     prog.translate(origin);
@@ -365,7 +378,63 @@ fn simulate(code: &str, s: &Settings, stock: ([f64; 3], [f64; 3]), stock_tris: O
             })
         })
         .collect();
+    // each face: can a tool from above reach it, and how much is left on it
+    // (cut to within the tolerance, or a cell and a half, whichever is more)
+    let face_tol = spec.tolerance.max(1.5 * sm.map.cell);
+    let faces: Vec<Value> = sim::faces_left(&sm.map, model, face_tol)
+        .into_iter()
+        .map(|fl| {
+            let f = &model.faces[fl.index];
+            let (mut area, mut c) = (0.0, [0.0; 3]);
+            for t in &f.tris {
+                let (u, v) = ([0, 1, 2].map(|k| t[1][k] - t[0][k]), [0, 1, 2].map(|k| t[2][k] - t[0][k]));
+                let a = 0.5 * ((u[1] * v[2] - u[2] * v[1]).powi(2) + (u[2] * v[0] - u[0] * v[2]).powi(2) + (u[0] * v[1] - u[1] * v[0]).powi(2)).sqrt();
+                area += a;
+                for k in 0..3 {
+                    c[k] += a * (t[0][k] + t[1][k] + t[2][k]) / 3.0;
+                }
+            }
+            if area > 0.0 {
+                c = c.map(|v| v / area);
+            }
+            let pct = |n: usize, of: usize| if of > 0 { (1000.0 * n as f64 / of as f64).round() / 10.0 } else { 0.0 };
+            let mut e = json!({
+                "index": fl.index,
+                "kind": if f.planar { "plane" } else if f.cyl.is_some() { "cylinder" } else { "other" },
+                "centre": c,
+                "area": (area * 1000.0).round() / 1000.0,
+                "reachable_pct": pct(fl.reachable, fl.samples),
+                "cut_pct": pct(fl.cut, fl.reachable),
+                "max_left": (fl.max_left * 1000.0).round() / 1000.0,
+                // reached from above and cut all over (to within the tolerance)
+                "done": fl.reachable > 0 && fl.cut >= fl.reachable * 95 / 100,
+            });
+            if f.planar {
+                e["normal"] = json!(f.normal);
+            }
+            if let Some(cy) = &f.cyl {
+                e["axis"] = json!(cy.axis);
+                e["radius"] = json!(cy.r);
+                e["hole"] = json!(cy.hole);
+            }
+            e
+        })
+        .collect();
+    let mut stock_out = Value::Null;
+    let mut stock_out_error = Value::Null;
+    if let Some(p) = &spec.stock_out {
+        // back into the part file's coordinates: the next setup places it with its own placement
+        let tris: Vec<[[f64; 3]; 3]> = sm.map.column_tris().into_iter().map(|t| t.map(|q| placement.inv_point(q))).collect();
+        match std::fs::write(p, sim::write_stl("stepCAM stock after setup", &tris)) {
+            Ok(()) => stock_out = json!(p),
+            Err(e) => stock_out_error = json!(format!("cannot write {p}: {e}")),
+        }
+    }
     json!({
+        "faces": faces,
+        "face_tolerance": face_tol,
+        "stock_out": stock_out,
+        "stock_out_error": stock_out_error,
         "removed_mm3": sm.removed(),
         "stock_mm3": sm.stock_volume,
         "cell_mm": sm.map.cell,
@@ -779,6 +848,55 @@ mod tests {
     }
 
     #[test]
+    fn reports_faces_left_and_carries_the_stock_to_the_next_setup() {
+        let dir = std::env::temp_dir().join(format!("stepcam-setups-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stl = dir.join("op1-stock.stl").to_string_lossy().into_owned();
+        // setup 1: rough from the top, keep what is left
+        let one: Spec = serde_json::from_value(json!({
+            "step": "testdata/pocket_block.step", "stock": {"x": 4, "y": 4, "z": 1, "offset": true},
+            "ops": [{"type": "rough"}], "simulate": {"detail": 200, "stock_out": stl},
+        }))
+        .unwrap();
+        let (r, code) = run(&one);
+        assert_eq!(code, 0, "{r}");
+        let sim = &r["simulation"];
+        let faces = sim["faces"].as_array().unwrap();
+        let m = step::load("testdata/pocket_block.step").unwrap();
+        assert_eq!(faces.len(), m.faces.len());
+        // the top faces are cut; the bottom (facing down) can't be reached from above
+        for f in faces {
+            let n = f["normal"].as_array().map(|n| n[2].as_f64().unwrap());
+            match n {
+                Some(z) if z > 0.99 => assert!(f["done"].as_bool().unwrap(), "{f}"),
+                Some(z) if z < -0.99 => assert!(f["reachable_pct"].as_f64().unwrap() == 0.0 && !f["done"].as_bool().unwrap(), "{f}"),
+                _ => {}
+            }
+        }
+        assert_eq!(sim["stock_out"], json!(stl));
+        let left = sim["stock_mm3"].as_f64().unwrap() - sim["removed_mm3"].as_f64().unwrap();
+        // setup 2: turned over (about X), starting from that stock
+        let two: Spec = serde_json::from_value(json!({
+            "step": "testdata/pocket_block.step",
+            "placement": {"rot": [[1, 0, 0], [0, -1, 0], [0, 0, -1]], "offset": [0, 0, 0]},
+            "stock_model": {"path": stl},
+            "ops": [{"type": "rough"}], "simulate": {"detail": 200},
+        }))
+        .unwrap();
+        let (r2, code) = run(&two);
+        assert_eq!(code, 0, "{r2}");
+        assert!(!r2["warnings"].to_string().contains("pokes out"), "{}", r2["warnings"]);
+        // its stock is what the first setup left: never less (the stock is a
+        // top surface, so hollows now underneath, like the pocket, count as
+        // solid), and without what setup 1 cut right through (the band round
+        // the part, cut to the overcut)
+        let start = r2["simulation"]["stock_mm3"].as_f64().unwrap();
+        let block = sim["stock_mm3"].as_f64().unwrap();
+        assert!(start > 0.97 * left && start < 0.97 * block, "setup 2 starts with {start} mm³; setup 1 left {left} of {block} mm³");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn builds_and_generates_from_picks() {
         let m = step::load("testdata/pocket_block.step").unwrap();
         let top = m.faces.iter().position(|f| f.is_up_horizontal() && (f.z() - m.max[2]).abs() < 1e-6).unwrap();
@@ -830,7 +948,7 @@ mod tests {
         let job = dir.join("t.stepcam.json");
         let mut sp = spec(json!([{"type": "rough"}]));
         sp.job_out = Some(job.to_string_lossy().into_owned());
-        sp.simulate = Some(SimSpec { detail: 150, tolerance: 0.02 });
+        sp.simulate = Some(SimSpec { detail: 150, tolerance: 0.02, stock_out: None });
         let (r, code) = run(&sp);
         assert_eq!(code, 0, "{r:#}");
         let s = &r["simulation"];
